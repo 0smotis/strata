@@ -28,11 +28,18 @@ async function main() {
   // A fresh profile per run: no leftover settings or recent files, and no clash with an installed
   // Strata's single-instance lock.
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-e2e-profile-'));
-  const app = await electron.launch({
-    executablePath: require('electron'),
-    args: [appPath, '--no-sandbox', '--disable-gpu', '--user-data-dir=' + userData],
-    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1' },
-  });
+  let app;
+  try {
+    app = await electron.launch({
+      executablePath: require('electron'),
+      args: [appPath, '--no-sandbox', '--disable-gpu', '--user-data-dir=' + userData],
+      env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1' },
+      timeout: 60000,
+    });
+  } catch (e) {
+    printAppLog(userData);
+    throw e;
+  }
   if (!NETWORK) {
     await app.context().route(MODEL_HOSTS, (route) => route.abort('internetdisconnected'));
   }
@@ -65,7 +72,15 @@ async function main() {
 
   console.log('ERRORS:\n' + errs.join('\n'));
   await win.evaluate(() => app.docs.forEach((d) => { d.dirty = false; })).catch(() => {});
-  await Promise.race([app.close(), new Promise((r) => setTimeout(r, 5000))]);
+  const closed = await Promise.race([app.close().then(() => true), new Promise((r) => setTimeout(() => r(false), 5000))]);
+  if (!closed) {
+    // The window refused to close (for example a confirmation box is open). Make sure no Electron process
+    // outlives this run: on Windows a leftover process stops the next launch from finishing.
+    console.log('app did not close within 5 s; killing it');
+    killTree(app.process());
+  }
+  const failed = !!thrown || fatal.length > 0 || errs.some((e) => e.startsWith('assert:'));
+  if (failed) printAppLog(userData);
   if (!process.env.STRATA_E2E_KEEP) fs.rmSync(userData, { recursive: true, force: true });
 
   const failures = [...fatal, ...errs.filter((e) => e.startsWith('assert:'))];
@@ -76,6 +91,29 @@ async function main() {
   }
   console.log('\nPASSED ' + (script || 'launch'));
   process.exit(0);
+}
+
+// Strata's own log (main.js writes it to the user-data folder), printed when a run fails.
+function printAppLog(userData) {
+  const file = path.join(userData, 'strata.log');
+  if (!fs.existsSync(file)) {
+    console.log('(no strata.log in ' + userData + ')');
+    return;
+  }
+  console.log('--- strata.log ---\n' + fs.readFileSync(file, 'utf8').split('\n').slice(-40).join('\n') + '\n--- end of strata.log ---');
+}
+
+function killTree(proc) {
+  if (!proc || proc.exitCode !== null) return;
+  try {
+    if (process.platform === 'win32') {
+      require('child_process').spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
+    } else {
+      proc.kill('SIGKILL');
+    }
+  } catch (e) {
+    console.log('could not kill Electron: ' + e.message);
+  }
 }
 
 main().catch((e) => {

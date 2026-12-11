@@ -42,6 +42,7 @@ for (const f of flows) {
     timeout: 10 * 60 * 1000,
   });
   results.push({ f, ok: r.status === 0, s: ((Date.now() - t0) / 1000).toFixed(0) });
+  reportLeftovers();
 }
 
 console.log('\nE2E flows:');
@@ -49,3 +50,11 @@ for (const r of results) console.log('  ' + (r.ok ? 'pass' : 'FAIL') + '  ' + r.
 const failed = results.filter((r) => !r.ok);
 console.log(failed.length ? '\n' + failed.length + ' flow(s) failed' : '\nAll ' + results.length + ' flows passed');
 process.exit(failed.length ? 1 : 0);
+
+// Reports Electron processes still running after a flow. None should be: each flow closes its app.
+function reportLeftovers() {
+  if (process.platform !== 'win32') return;
+  const r = spawnSync('tasklist', ['/FI', 'IMAGENAME eq electron.exe', '/FO', 'CSV', '/NH'], { encoding: 'utf8' });
+  const rows = (r.stdout || '').split('\n').filter((l) => l.includes('electron.exe'));
+  if (rows.length) console.log('leftover electron.exe processes: ' + rows.length);
+}
