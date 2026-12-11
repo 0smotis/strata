@@ -1,17 +1,22 @@
 // E2E for the Neural Filters workspace. Run: xvfb-run -a node test/e2e/smoke.cjs test/e2e/neural.cjs
-// Uses skimage sample photos copied to the scratchpad (falls back to synthetic images if missing).
+// Uses the scikit-image sample photos in test/fixtures/images (see the README there for licences).
+// A name ending in _big loads the photo scaled up 3x.
 const fs = require('fs');
 const path = require('path');
-const SCR = '/tmp/claude-0/-home-claude/c8d4b7a6-6aff-57b5-a6bd-b2fe5a1f8788/scratchpad';
-const SH = process.env.NF_SHOTS || SCR + '/neural-shots';
-const IMG = SCR + '/neural-imgs/';
-fs.mkdirSync(SH, { recursive: true });
+const { FIXTURES, shotsDir } = require('./lib.cjs');
+const SH = process.env.NF_SHOTS || shotsDir('neural-shots');
+const IMG = FIXTURES + path.sep;
 
 module.exports = async (win, OUT, errs) => {
   const ev = (f, a) => win.evaluate(f, a);
   const shot = (n) => win.screenshot({ path: SH + '/' + n + '.png' });
   const log = (...a) => console.log('[neural]', ...a);
-  const url = (n) => fs.existsSync(IMG + n) ? 'data:image/png;base64,' + fs.readFileSync(IMG + n).toString('base64') : null;
+  const url = (n) => {
+    const big = n.replace('_big', '');
+    const file = IMG + big;
+    if (!fs.existsSync(file)) throw new Error('missing fixture ' + file);
+    return (big !== n ? 'x3:' : '') + 'data:image/png;base64,' + fs.readFileSync(file).toString('base64');
+  };
   let fails = 0; const check = (c, m) => { if (!c) { fails++; log('FAIL', m); } else log('ok', m); };
 
   await ev(async () => {
@@ -20,7 +25,10 @@ module.exports = async (win, OUT, errs) => {
     window.__load = async (u, fallback) => {
       const c = document.createElement('canvas'); c.getContext('2d', { willReadFrequently: true });
       if (!u) { c.width = 900; c.height = 600; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 600); gr.addColorStop(0, '#6aa6e0'); gr.addColorStop(1, '#3d6b2e'); g.fillStyle = gr; g.fillRect(0, 0, 900, 600); g.fillStyle = '#d9a483'; g.beginPath(); g.ellipse(450, 300, 120, 160, 0, 0, 7); g.fill(); return c; }
-      const im = new Image(); im.src = u; await im.decode(); c.width = im.width; c.height = im.height; c.getContext('2d').drawImage(im, 0, 0); return c;
+      const s = u.startsWith('x3:') ? 3 : 1;
+      const im = new Image(); im.src = s === 3 ? u.slice(3) : u; await im.decode();
+      c.width = im.width * s; c.height = im.height * s;
+      const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); return c;
     };
   });
   await win.waitForTimeout(300);
@@ -222,4 +230,6 @@ module.exports = async (win, OUT, errs) => {
   log('console messages:', errs.length, 'unexpected:', unexpected.length);
   unexpected.forEach(e => log('  ', e.slice(0, 300)));
   log(fails ? `${fails} CHECK(S) FAILED` : 'ALL CHECKS PASSED');
+  if (fails) errs.push('assert: [neural] ' + fails + ' check(s) failed');
+  if (unexpected.length) errs.push('assert: [neural] ' + unexpected.length + ' unexpected console message(s)');
 };

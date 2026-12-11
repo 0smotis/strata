@@ -1,21 +1,84 @@
+// Launches Strata from source in Electron through Playwright and runs one flow file against the window.
+//
+//   node test/e2e/smoke.cjs test/e2e/flow1.cjs
+//
+// On Linux without a display, wrap it in `xvfb-run -a`, or use `npm run test:e2e`, which does that for you.
+//
+// A flow is a module exporting `async (win, OUT, errs) => {}`. It fails the run when it throws, or when it
+// pushes a message starting with "assert:" into `errs` (see `checker` in lib.cjs).
+// The run also fails on an uncaught page error, or on a console error that is not an expected offline
+// network failure.
+//
+// Environment:
+//   STRATA_E2E_OUT      folder for screenshots (default: <os tmp>/strata-e2e)
+//   STRATA_E2E_NETWORK  set to 1 to let the app reach model hosts (huggingface.co); blocked by default so
+//                       runs are fast and the same on every machine
+//   STRATA_E2E_KEEP     set to 1 to keep the temporary user-data folder for inspection
 const { _electron: electron } = require('playwright');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const OUT = process.env.OUT || '/tmp/claude-0/-home-claude/c8d4b7a6-6aff-57b5-a6bd-b2fe5a1f8788/scratchpad/shots';
-require('fs').mkdirSync(OUT, { recursive: true });
-(async () => {
+const { OUT, NETWORK, MODEL_HOSTS, OFFLINE_NOISE } = require('./lib.cjs');
+
+const script = process.argv[2];
+fs.mkdirSync(OUT, { recursive: true });
+
+async function main() {
   const appPath = path.join(__dirname, '..', '..');
-  const app = await electron.launch({ executablePath: require('electron'), args: [appPath, '--no-sandbox', '--disable-gpu'], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1' } });
+  // A fresh profile per run: no leftover settings or recent files, and no clash with an installed
+  // Strata's single-instance lock.
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-e2e-profile-'));
+  const app = await electron.launch({
+    executablePath: require('electron'),
+    args: [appPath, '--no-sandbox', '--disable-gpu', '--user-data-dir=' + userData],
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1' },
+  });
+  if (!NETWORK) {
+    await app.context().route(MODEL_HOSTS, (route) => route.abort('internetdisconnected'));
+  }
   const win = await app.firstWindow();
   const errs = [];
-  win.on('console', m => { if (m.type()==='log') console.log('[page]', m.text()); if (m.type() === 'error' || m.type() === 'warning') errs.push(m.type() + ': ' + m.text()); });
-  win.on('pageerror', e => errs.push('pageerror: ' + e.message + '\n' + e.stack));
+  const fatal = [];
+  win.on('console', (m) => {
+    const type = m.type();
+    if (type === 'log') console.log('[page]', m.text());
+    if (type === 'error' || type === 'warning') errs.push(type + ': ' + m.text());
+    if (type === 'error' && !OFFLINE_NOISE.test(m.text())) fatal.push('console error: ' + m.text());
+  });
+  win.on('pageerror', (e) => {
+    errs.push('pageerror: ' + e.message + '\n' + e.stack);
+    fatal.push('pageerror: ' + e.message);
+  });
   await win.setViewportSize({ width: 1500, height: 900 }).catch(() => {});
   await win.waitForTimeout(2500);
-  await win.screenshot({ path: OUT + '/01-home.png' });
-  const script = process.argv[2];
-  if (script) { const fn = require(path.resolve(script)); await fn(win, OUT, errs); }
+  await win.screenshot({ path: path.join(OUT, '01-home.png') });
+
+  let thrown = null;
+  if (script) {
+    const flow = require(path.resolve(script));
+    try {
+      await flow(win, OUT, errs);
+    } catch (e) {
+      thrown = e;
+    }
+  }
+
   console.log('ERRORS:\n' + errs.join('\n'));
-  await win.evaluate(() => app.docs.forEach(d => d.dirty = false)).catch(()=>{});
-  await Promise.race([app.close(), new Promise(r => setTimeout(r, 5000))]);
+  await win.evaluate(() => app.docs.forEach((d) => { d.dirty = false; })).catch(() => {});
+  await Promise.race([app.close(), new Promise((r) => setTimeout(r, 5000))]);
+  if (!process.env.STRATA_E2E_KEEP) fs.rmSync(userData, { recursive: true, force: true });
+
+  const failures = [...fatal, ...errs.filter((e) => e.startsWith('assert:'))];
+  if (thrown) failures.unshift('flow threw: ' + (thrown.stack || thrown));
+  if (failures.length) {
+    console.log('\nFAILED ' + (script || 'launch') + ':\n  ' + failures.join('\n  '));
+    process.exit(1);
+  }
+  console.log('\nPASSED ' + (script || 'launch'));
   process.exit(0);
-})().catch(e => { console.error(e); process.exit(1); });
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

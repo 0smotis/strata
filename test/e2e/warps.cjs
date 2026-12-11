@@ -1,7 +1,7 @@
 // E2E: Puppet Warp, Perspective Warp, Transform › Warp dialogs driven with real mouse/keyboard events.
 // Run: xvfb-run -a node test/e2e/smoke.cjs test/e2e/warps.cjs
 const fs = require('fs');
-const SHOTS = process.env.WARP_SHOTS || '/tmp/claude-0/-home-claude/c8d4b7a6-6aff-57b5-a6bd-b2fe5a1f8788/scratchpad/warp-shots';
+const SHOTS = process.env.WARP_SHOTS || require('./lib.cjs').shotsDir('warp-shots');
 fs.mkdirSync(SHOTS, { recursive: true });
 
 module.exports = async (win, OUT, errs) => {

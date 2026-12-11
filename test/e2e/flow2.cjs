@@ -1,4 +1,5 @@
 module.exports = async (win, OUT, errs) => {
+  const check = require('./lib.cjs').checker(errs, 'flow2');
   const ev = (f, ...a) => win.evaluate(f, ...a);
   const shot = (n) => win.screenshot({ path: OUT + '/' + n + '.png' });
   const log = (...a) => console.log(...a);
@@ -41,7 +42,9 @@ module.exports = async (win, OUT, errs) => {
   let p = await toS(600, 380); await win.mouse.click(p.x, p.y);
   await win.waitForTimeout(300);
   await ev(() => app.commands.modifySel.run);
-  log('sel bounds', JSON.stringify(await ev(() => app.doc.selBounds)));
+  const selB = await ev(() => app.doc.selBounds);
+  log('sel bounds', JSON.stringify(selB));
+  check(selB && selB.w > 50 && selB.h > 50, 'Magic Wand made a selection');
   await shot('15-wand');
   // expand selection a bit then content aware fill
   await ev(async () => { const { growSel } = await import('./js/doc/selection.js'); app.doc.setSelection(growSel(app.doc, 6)); });
@@ -56,7 +59,9 @@ module.exports = async (win, OUT, errs) => {
   await win.waitForTimeout(1500);
   log('step crop + image size');
   await ev(async () => { const { cropDocument } = await import('./js/tools/misc.js'); cropDocument(app.doc, { x: 100, y: 50, w: 900, h: 600 }, true); });
-  log('size', JSON.stringify(await ev(() => [app.doc.width, app.doc.height])));
+  const size = await ev(() => [app.doc.width, app.doc.height]);
+  log('size', JSON.stringify(size));
+  check(size[0] === 900 && size[1] === 600, 'crop to 900 x 600');
   log('step save psd + reopen');
   const res = await ev(async () => {
     const { savePsdBytes, openBytes } = await import('./js/doc/io.js');
@@ -65,12 +70,16 @@ module.exports = async (win, OUT, errs) => {
     return { size: bytes.length, layers: d2.all().map(l => l.kind + ':' + l.name + (l.mask ? '[m]' : '') + (l.effects ? '[fx]' : '')), w: d2.width, h: d2.height };
   });
   log(JSON.stringify(res));
+  check(res.w === 900 && res.h === 600 && res.layers.length === 4, 'PSD round trip keeps size and 4 layers');
+  check(res.layers.some((l) => l.includes('[fx]')) && res.layers.filter((l) => l.includes('[m]')).length === 2, 'PSD round trip keeps layer style and adjustment masks');
   log('step generative fill (no provider)');
   await ev(async () => { const { rectSel } = await import('./js/doc/selection.js'); const d = app.doc; d.setSelection(rectSel(d, { x: 400, y: 250, w: 160, h: 120 })); });
   await win.waitForTimeout(400); await shot('17-taskbar-sel');
   const t1 = Date.now();
   await ev(() => app.commands.generativeFill.run(''));
-  log('gen ms', Date.now() - t1, JSON.stringify(await ev(() => app.doc.active && { name: app.doc.active.name, gen: !!app.doc.active.generative })));
+  const gen = await ev(() => app.doc.active && { name: app.doc.active.name, gen: !!app.doc.active.generative });
+  log('gen ms', Date.now() - t1, JSON.stringify(gen));
+  check(gen && gen.gen && gen.name === 'Generative Layer', 'Generative Fill without a provider falls back and makes a Generative Layer');
   await win.waitForTimeout(500); await shot('18-gen');
   log('step history panel');
   await ev(() => app.emit('show-panel', 'history'));

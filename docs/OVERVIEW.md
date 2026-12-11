@@ -62,7 +62,7 @@ Found while mapping the code for this document:
 6. **Tools.** No Magnetic Lasso, Patch, Content-Aware Move, Mixer Brush, Color Replacement, Pattern Stamp, Background Eraser, Art History Brush, Vertical Type, Curvature Pen, Custom Shape, Slice, Frame, Rotate View, Ruler, Note or Count tools.
 7. **Filters.** No Filter Gallery, Blur Gallery, Lens Blur, Lens Correction, Adaptive Wide Angle or Vanishing Point.
 8. **Type.** Single horizontal type tool only. No paragraph panel, text on a path or warp text.
-9. **Test harness.** There is no `npm test` script and no CI on pull requests. Playwright is used by the end-to-end tests but is not listed in `package.json`. Two end-to-end files contain hard-coded paths from the old build machine.
+9. **Test harness.** Fixed by F0.2: `npm test`, `npm run test:e2e` and a CI workflow on pull requests (Ubuntu and Windows).
 10. **Code layout.** `commands.js` (86 KB), `ui/panels.js` (61 KB) and `ui/dialogs.js` (37 KB) hold many unrelated features each, which makes parallel threads collide.
 
 The full gap list, turned into work items, is in [ROADMAP.md](ROADMAP.md).
@@ -73,7 +73,7 @@ The full gap list, turned into work items, is in [ROADMAP.md](ROADMAP.md).
 - **Model-download AI.** Select Subject, Remove Background, Select Sky, the Remove tool, Depth Blur, Super Zoom and AI JPEG cleanup have never run against real downloaded models. Only graceful failure and stand-in models were tested.
 - **Hosted generative backends.** Stability AI and OpenAI calls were not exercised with real keys.
 
-Verified on 2026-12-11 in this project: all five engine test files pass (1,535 checks). The Electron end-to-end flows were not re-run.
+Verified on 2026-12-11 in this project: all five engine test files pass (1,535 checks), and all 13 Electron end-to-end flows pass on Linux under xvfb (F0.2). From F0.2 on, CI also runs both on a Windows runner, from source rather than the installer.
 
 ## Licences and constraints to remember
 

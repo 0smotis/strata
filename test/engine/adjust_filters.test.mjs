@@ -5,8 +5,10 @@ import {
   autoTone, autoContrast, autoColor, equalize, desaturate,
 } from '../../src/js/engine/adjust.js';
 import { FILTERS, FILTER_CATEGORIES, gaussianBlur, boxBlur, gaussianBlurChannel } from '../../src/js/engine/filters.js';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-const OUT_DIR = '/tmp/claude-0/-home-claude/c8d4b7a6-6aff-57b5-a6bd-b2fe5a1f8788/scratchpad/engine-out';
+const OUT_DIR = process.env.STRATA_TEST_OUT || join(tmpdir(), 'strata-engine-out');
 
 let failures = 0, passes = 0;
 function check(cond, msg) {
