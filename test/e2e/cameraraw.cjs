@@ -1,8 +1,8 @@
 // E2E flow for the Camera Raw Filter dialog.
 // Run: xvfb-run -a node test/e2e/smoke.cjs test/e2e/cameraraw.cjs
-// Screenshots go to $RAW_SHOTS (default: scratchpad/raw-shots).
+// Screenshots go to $RAW_SHOTS (default: <STRATA_E2E_OUT>/raw-shots).
 const fs = require('fs');
-const SH = process.env.RAW_SHOTS || '/tmp/claude-0/-home-claude/c8d4b7a6-6aff-57b5-a6bd-b2fe5a1f8788/scratchpad/raw-shots';
+const SH = process.env.RAW_SHOTS || require('./lib.cjs').shotsDir('raw-shots');
 
 module.exports = async (win, OUT, errs) => {
   fs.mkdirSync(SH, { recursive: true });
@@ -278,4 +278,5 @@ module.exports = async (win, OUT, errs) => {
   }));
   check(wk && wk.px && wk.px[0] > 120 && wk.px[3] === 255 && wk.prog > 0, 'raw.worker.js runs as a module worker ' + JSON.stringify(wk));
   log(fails ? `${fails} FAILURES` : 'ALL CHECKS PASSED');
+  if (fails) errs.push('assert: [raw] ' + fails + ' check(s) failed');
 };

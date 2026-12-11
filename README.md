@@ -20,4 +20,4 @@ npm start
 - `src/js/engine` — adjustments, filters, inpainting, Camera Raw, warp math (pure JS, worker-safe)
 - `src/js/ui` — panels, dialogs, options bar, Camera Raw / Warp / Neural Filters workspaces
 - `src/js/ai` — local AI (Transformers.js / ONNX Runtime) and Generative Fill providers
-- `test/` — Node engine tests and Electron e2e flows (`xvfb-run -a node test/e2e/smoke.cjs test/e2e/flow1.cjs`)
+- `test/` — Node engine tests (`npm test`) and Electron e2e flows (`npm run test:e2e`)

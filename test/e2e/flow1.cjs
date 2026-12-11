@@ -1,4 +1,5 @@
 module.exports = async (win, OUT, errs) => {
+  const check = require('./lib.cjs').checker(errs, 'flow1');
   const ev = (f, ...a) => win.evaluate(f, ...a);
   // new document via quick preset
   console.log('step new'); await win.click('text=Web Large');
@@ -32,6 +33,8 @@ module.exports = async (win, OUT, errs) => {
   await win.screenshot({ path: OUT + '/02-doc.png' });
   const info = await ev(() => ({ layers: app.doc.all().map(l => l.kind + ':' + l.name), hist: app.doc.history.map(h => h.name) }));
   console.log(JSON.stringify(info));
+  check(JSON.stringify(info.layers.map((l) => l.split(':')[0])) === JSON.stringify(['pixel', 'pixel', 'shape', 'text', 'adjustment']), 'brush, new layer, shape, type and adjustment layers created');
+  check(info.hist.includes('Brush Tool') && info.hist.includes('Fill') && info.hist.includes('Type Layer'), 'history records Brush Tool, Fill and Type Layer');
   // drop shadow, filter, transform
   await ev(() => { const d = app.doc; d.setActive(d.all().find(l => l.kind === 'shape').id); });
   await ev(() => { const d = app.doc, L = d.active; L.effects = (window.__fx || null); });
@@ -49,4 +52,5 @@ module.exports = async (win, OUT, errs) => {
   await win.screenshot({ path: OUT + '/03-after.png' });
   const info2 = await ev(() => ({ hist: app.doc.history.map(h => h.name), active: app.doc.active?.name }));
   console.log(JSON.stringify(info2));
+  check(info2.hist[info2.hist.length - 1] === 'Free Transform', 'Free Transform committed after undo/redo');
 };

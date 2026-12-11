@@ -1,4 +1,5 @@
 module.exports = async (win, OUT, errs) => {
+  const check = require('./lib.cjs').checker(errs, 'flow4');
   const ev = (f, ...a) => win.evaluate(f, ...a);
   const shot = (n) => win.screenshot({ path: OUT + '/' + n + '.png' });
   const log = (...a) => console.log(...a);
@@ -52,7 +53,10 @@ module.exports = async (win, OUT, errs) => {
   await click('eyedropper', 500, 300);
   log('fg', await ev(() => app.fg));
   await drag('crop', [[0, 0], [100, 50]]);
-  await win.keyboard.press('Enter'); await win.waitForTimeout(300); log('crop ->', await ev(() => [app.doc.width, app.doc.height, app.doc.history[app.doc.hIndex].name]));
+  await win.keyboard.press('Enter'); await win.waitForTimeout(300);
+  const crop = await ev(() => [app.doc.width, app.doc.height, app.doc.history[app.doc.hIndex].name]);
+  log('crop ->', crop);
+  check(crop[2] === 'Crop' && crop[0] < 1000 && crop[1] < 700, 'Crop tool commits a smaller canvas');
   await shot('30-tools');
   // dialogs
   const dlg = async (name, fn) => { ev(fn); await win.waitForTimeout(700); await shot('31-' + name); await win.keyboard.press('Escape'); await win.waitForTimeout(250); };
@@ -74,7 +78,10 @@ module.exports = async (win, OUT, errs) => {
     return out;
   });
   log('filter failures', JSON.stringify(res));
+  check(res.length === 0, 'every filter runs with default parameters: ' + JSON.stringify(res));
   // undo all the way & redo
   await ev(() => { const d = app.doc; d.goto(0); d.goto(d.history.length - 1); });
-  log('history len', await ev(() => app.doc.history.length));
+  const hl = await ev(() => app.doc.history.length);
+  log('history len', hl);
+  check(hl > 15, 'tool strokes are recorded in history (' + hl + ' states)');
 };

@@ -1,6 +1,6 @@
 # Strata: architecture and module map
 
-_Last updated 2026-12-11, against `main` at v0.3.0._
+_Last updated 2026-12-11, against `main` at v0.3.0 plus F0.2 (test and CI harness)._
 
 ## Shape of the app
 
@@ -128,10 +128,15 @@ Electron main process            Renderer (one window, ES modules, no bundler)
 
 | Path | Role |
 | --- | --- |
-| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`. Run each with `node <file>`. 1,535 checks, all passing at v0.3.0. |
-| `test/e2e/smoke.cjs` | Playwright launcher for Electron. Takes a flow file as its argument. |
-| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs` | Feature flows driven through `win.evaluate`. |
-| `test/e2e/pk.cjs` | Packaged-app start check (contains an old absolute path). |
+| `test/run-engine.mjs` | `npm test`. Runs every `test/engine/*.test.mjs` in its own Node process and fails if any file fails. Arguments filter by file name. |
+| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`. Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
+| `test/e2e/run.cjs` | `npm run test:e2e`. Runs each flow in `FLOWS` through `smoke.cjs`, one fresh app per flow, and fails if any flow fails. Arguments filter by flow name. On Linux without a display it re-runs itself under `xvfb-run -a`. |
+| `test/e2e/smoke.cjs` | Playwright launcher for Electron. Starts the app from source with a temporary `--user-data-dir`, blocks model hosts unless `STRATA_E2E_NETWORK=1`, runs one flow file, and exits non-zero on a thrown error, a failed check, an uncaught page error, or a console error other than expected offline noise. |
+| `test/e2e/lib.cjs` | Shared settings (`OUT`, `NETWORK`, `FIXTURES`, the offline-noise pattern) and `checker(errs, tag)`, the assertion helper flows use. |
+| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
+| `test/e2e/pk.cjs` | Start check for a packaged build. Run by hand: `node test/e2e/pk.cjs [path-to-exe]`. Not part of `test:e2e`. |
+| `test/fixtures/images/` | Public-domain and CC0 sample photos from scikit-image used by the Neural Filters flow. Licences in its README. |
+| `.github/workflows/ci.yml` | Runs `npm test` and `npm run test:e2e` on Ubuntu (under xvfb) and Windows for every pull request into `main` and every push to `main`. Uploads screenshots when a run fails. |
 
 ## How to add things
 
@@ -149,6 +154,8 @@ Electron main process            Renderer (one window, ES modules, no bundler)
 
 **A heavy computation.** Put the maths in `engine/` as a pure function, call it through a worker, and show progress with `withBusy`.
 
+**A test.** An engine change gets checks in the matching `test/engine/*.test.mjs` (or a new `<module>.test.mjs`, which `npm test` picks up by itself). A user-facing feature gets an Electron flow: a new `test/e2e/<name>.cjs` exporting `async (win, OUT, errs) => {}` that uses `checker(errs, '<name>')` from `lib.cjs`, added to `FLOWS` in `test/e2e/run.cjs`. Flows must pass offline: model downloads are blocked by default, so test AI features through their graceful failure or a stand-in model.
+
 **A dependency.** Add to `devDependencies`, copy its browser build in `scripts/vendor.cjs`, load it from `src/vendor/`. Only `electron-updater` is a runtime `dependency`.
 
 **A system capability.** Add an `ipcMain.handle` in `main.js` and expose it in `preload.js`. Never enable Node integration in the renderer.
@@ -158,8 +165,9 @@ Electron main process            Renderer (one window, ES modules, no bundler)
 | Task | Command |
 | --- | --- |
 | Run from source | `npm install`, then `npm start` |
-| Engine tests | `for t in test/engine/*.test.mjs; do node "$t"; done` |
-| End-to-end flow (Linux) | `xvfb-run -a node test/e2e/smoke.cjs test/e2e/flow1.cjs` (needs `playwright` installed) |
+| Engine tests | `npm test` (one file: `npm test -- warp`) |
+| End-to-end flows | `npm run test:e2e` (some: `npm run test:e2e -- flow1 warps`). Screenshots go to `STRATA_E2E_OUT`, default `<tmp>/strata-e2e`. |
+| One flow by hand (Linux) | `xvfb-run -a node test/e2e/smoke.cjs test/e2e/flow1.cjs` |
 | Local installer (Windows only) | `npm run dist` |
 | Portable folder | `npm run dist:dir`, then `node scripts/winexe.cjs` |
 
