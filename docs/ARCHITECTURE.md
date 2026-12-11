@@ -1,0 +1,175 @@
+# Strata: architecture and module map
+
+_Last updated 2026-12-11, against `main` at v0.3.0._
+
+## Shape of the app
+
+```
+Electron main process            Renderer (one window, ES modules, no bundler)
+┌──────────────────────┐         ┌───────────────────────────────────────────────┐
+│ main.js              │  IPC    │ app.js  (entry: shell, menus, shortcuts)      │
+│  window, app://      │◄───────►│ state.js (app singleton + command registry)   │
+│  files, settings,    │ preload │ commands*.js ── doc/ ── tools/ ── ui/ ── view/ │
+│  logging, safe mode, │  .js    │        │                                       │
+│  ai:generate proxy   │         │        ▼                                       │
+│ updater.js           │         │ engine/ (pure math)  ◄── Web Workers           │
+└──────────────────────┘         │ ai/ (Transformers.js, ONNX Runtime Web)       │
+                                 └───────────────────────────────────────────────┘
+```
+
+- **No build step for app code.** `src/index.html` loads `js/app.js` as a module. Third-party browser runtimes are copied from `node_modules` into `src/vendor/` by `scripts/vendor.cjs` (run automatically by `npm start` and `npm run dist`). `src/vendor/` is git-ignored.
+- **Renderer is sandboxed from Node.** Everything it needs from the system goes through `window.host`, defined in `preload.js`.
+- **Pixels live in 2D canvases.** Each layer owns a canvas with an offset. The compositor draws with Canvas 2D and falls back to per-pixel JavaScript for blend modes Canvas lacks. This is the reason for the 8-bit limit.
+- **Engine code is pure.** Everything in `src/js/engine/` and the processing half of `src/js/ai/neural.js` has no DOM access, works on `{ data: Uint8ClampedArray (RGBA, non-premultiplied), width, height }`, and runs in Node (for tests) and in module Web Workers.
+
+## Core concepts
+
+| Concept | Where | Notes |
+| --- | --- | --- |
+| App state | `state.js` | `app` is an `Emitter` singleton holding open docs, active doc, colours, active tool, per-tool options, settings, clipboard. |
+| Commands | `state.js`, `commands*.js` | Every action is a named command registered with `defineCommands({ name: { run, enabled? } })` and invoked with `cmd('name', ...args)`. Menus, shortcuts, command search and Actions all go through commands. |
+| Menus and shortcuts | `commands.js` | `MENUS` (menu bar tree) and `SHORTCUTS` are exported data. About 200 commands exist. |
+| Document | `doc/document.js` | `Document` (an `Emitter`) holds the layer tree, selection, guides, history. `doc.commit(name, icon)` records an undo state. `doc.invalidate()` requests a re-render. |
+| Layer | `doc/document.js` | `Layer(kind)` where kind is `pixel`, `text`, `shape`, `fill`, `adjustment`, `group` or `smart`. Fields include `canvas`, `x`/`y`, `mask`, `vmask`, `effects`, `tx`, `smart`, `smartFilters`, `artboard`, `generative`. |
+| Selection | `doc/selection.js` | A document-sized canvas: white RGB, alpha is the selection amount. |
+| Paths | `doc/paths.js` | Subpaths of anchors with absolute in/out handles. |
+| History | `doc/document.js` | Snapshot based. Layer bitmaps are shared between snapshots through a bitmap cache and garbage collected. |
+| Tools | `tools/base.js` | `registerTool({ id, label, icon, key, group, defaults, down, move, up, ... })`. Paint tools get a `Surface` from `resolveTarget` that handles masks, locks and selection clipping. |
+| UI widgets | `ui/common.js` | `modal`, `toast`, `withBusy`, `sliderRow`, `selectEl`, `checkEl`, `colorEl`, `numField`, `showMenu`, `confirmBox`, `promptBox`. |
+| Viewport | `view/viewport.js` | Zoom, pan, rulers, overlay canvas (marching ants, guides, tool overlays). |
+
+## Module map
+
+### Root
+
+| File | Role |
+| --- | --- |
+| `main.js` | Electron main process. Single-instance lock, window creation (shown immediately), `app://` protocol serving `src/`, file dialogs and file read/write, font listing, recent files, settings with encrypted secrets, log file, Safe Mode flag and GPU-crash relaunch, `ai:generate` proxy for hosted generative backends. |
+| `preload.js` | Defines `window.host`, the only bridge from renderer to main. |
+| `updater.js` | Auto-update from private GitHub Releases. Token stored with `safeStorage`, passed to `electron-updater` in memory. Checks 15 s after launch and every 6 hours. Disabled in dev and portable copies. |
+| `package.json` | Scripts and the `electron-builder` config (NSIS, file associations, GitHub publish). |
+| `scripts/vendor.cjs` | Copies `ag-psd`, Transformers.js, ONNX Runtime Web and `gifenc` into `src/vendor/`. |
+| `scripts/winexe.cjs` | Embeds icon and version info into a portable `Strata.exe` without Wine. Only for portable builds made off Windows. |
+| `.github/workflows/release.yml` | Builds and publishes the installer. See "Build and release". |
+
+### `src/`
+
+| File | Role |
+| --- | --- |
+| `index.html` | Static shell: title bar, options bar, toolbar, document area, panels, modal and toast roots. |
+| `css/app.css`, `cameraraw.css`, `warps.css`, `neural.css` | Styles for the shell and the three full-screen workspaces. |
+| `js/app.js` | Renderer entry. Builds the menu bar, tabs, start screen, command search, task bar; wires shortcuts, drag and drop, close confirmation. |
+| `js/state.js` | `app`, `cmd`, `defineCommands`, `setActiveDoc`. |
+| `js/util.js` | DOM helper `el`, canvas helpers, colour conversions, `Emitter`, `debounce`, `uid`. |
+| `js/icons.js` | Original 24×24 line icons as SVG strings. |
+| `js/commands.js` | File, Edit, Image, Layer, Select, Filter, View, Window and Help commands; `MENUS`; `SHORTCUTS`; shared helpers (`runFilter`, `runAdjustment`, `smartFilterAdd`, `record`, `addDoc`, `saveDoc`). |
+| `js/commands2.js` | Paths, Smart Objects, artboards, image modes, Actions and Timeline commands. |
+| `js/commands3.js` | Camera Raw, Puppet/Perspective/Warp and Neural Filters integration commands. |
+
+### `src/js/doc/`: document model
+
+| File | Role |
+| --- | --- |
+| `document.js` | `Layer`, `Document`, compositing (`render`, `renderList`, `drawBlended`), layer effects rendering, text and shape rasterisation (`refreshVector`), history, canvas resize and transform. |
+| `blend.js` | Blend mode table, Canvas composite mapping, per-pixel fallbacks, PSD blend name mapping. |
+| `selection.js` | Selection construction and maths: shapes, combine, feather, grow, border, smooth, magic wand, colour range, marching-ants path. |
+| `paths.js` | Path model, Bézier geometry, hit testing, curve fitting, selection to path, PSD path conversion. |
+| `gradient.js` | Gradient presets, LUTs and rendering shared by the tool, fill layers and Gradient Map. |
+| `io.js` | Open and save: PSD through `ag-psd`, raster formats, export. |
+
+### `src/js/engine/`: pure maths (Node and worker safe)
+
+| File | Role |
+| --- | --- |
+| `adjust.js` | The 15 adjustments, LUT builders, histogram, auto tone/contrast/colour, equalize, desaturate. |
+| `filters.js` | `FILTERS` registry (each entry: `name`, `category`, `params`, `run`), `FILTER_CATEGORIES`, blur primitives. |
+| `inpaint.js` | Content-aware fill (PatchMatch), healing, spot healing, source-offset search. |
+| `inpaint.worker.js`, `client.js` | Worker wrapper and the promise client `retouch(op, args)` with main-thread fallback. |
+| `raw.js` | Camera Raw pipeline: white balance, tone, curve, detail, colour mixer, grading, optics, geometry, effects, presets, auto. |
+| `raw.worker.js` | Worker holding full, preview and draft images for the Camera Raw dialog. |
+| `warp.js` | Triangle rasteriser, puppet mesh and ARAP solver, homographies for Perspective Warp, Bézier warp nets and presets. |
+
+### `src/js/tools/`
+
+| File | Role |
+| --- | --- |
+| `base.js` | Tool registry, `Surface`, paint target resolution, lock checks, rasterise prompts. |
+| `paint.js` | Brush engine (tips, dynamics, pressure) and Brush, Pencil, Eraser, Magic Eraser, Clone Stamp, History Brush, Healing, Spot Healing, Remove, Red Eye, Blur, Sharpen, Smudge, Dodge, Burn, Sponge. |
+| `select.js` | Marquees, lassos, Magic Wand, Quick Selection, Object Selection. |
+| `pen.js` | Pen, Freeform Pen, anchor tools, Path Selection, Direct Selection, path overlay drawing. |
+| `transform.js` | Free Transform, Transform Selection, instant flips and rotations. |
+| `misc.js` | Move, Crop, Eyedropper, Hand, Zoom, Gradient, Paint Bucket, Type, shape tools; font loading. |
+| `artboard.js` | Artboard tool. |
+
+### `src/js/ui/`
+
+| File | Role |
+| --- | --- |
+| `common.js` | Shared widgets (see "Core concepts"). |
+| `toolbar.js` | Toolbar with tool groups and flyouts. |
+| `optionsbar.js` | Context-sensitive options bar for every tool. |
+| `panels.js` | Panel dock plus Color, Swatches, Properties, Adjustments, Layers, Channels, History, Paths, Actions and Brush Settings panels. |
+| `panels2.js` | Navigator, Info and Histogram panels. |
+| `adjui.js` | Editors for each adjustment (Properties panel and destructive dialogs). |
+| `dialogs.js` | New Document, Image Size, Canvas Size, generic filter and adjustment dialogs, Color Picker, Layer Style, Liquify, Preferences, Export As, Keyboard Shortcuts. |
+| `cameraraw.js` | Camera Raw workspace. |
+| `warps.js` | Puppet Warp, Perspective Warp and Warp on-canvas workspaces. |
+| `neural.js` | Neural Filters workspace. |
+| `timeline.js` | Timeline strip. |
+
+### `src/js/ai/`
+
+| File | Role |
+| --- | --- |
+| `ai.js` | Model loading and inference for Select Subject and Remove Background (`briaai/RMBG-1.4`), Select Sky (SegFormer ADE), Remove (LaMa ONNX), and `generativeFill` which routes to on-device fill or the main-process backend proxy. |
+| `neural.js` | Neural Filters engine: model registry (`NEURAL_MODELS`: Swin2SR ×2/×4, Swin2SR JPEG, Depth Anything v2), pure post-processing for every filter, filter stack runner. |
+
+### `test/`
+
+| Path | Role |
+| --- | --- |
+| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`. Run each with `node <file>`. 1,535 checks, all passing at v0.3.0. |
+| `test/e2e/smoke.cjs` | Playwright launcher for Electron. Takes a flow file as its argument. |
+| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs` | Feature flows driven through `win.evaluate`. |
+| `test/e2e/pk.cjs` | Packaged-app start check (contains an old absolute path). |
+
+## How to add things
+
+**A command.** Add it to a `defineCommands({...})` block in the commands file for its area, add a `MENUS` entry in the same position Photoshop uses, and a `SHORTCUTS` entry if Photoshop has one. End a state-changing command with `doc.commit('Photoshop's history name', icon)`.
+
+**A filter.** Add an entry to `FILTERS` in `engine/filters.js` with `name`, `category`, `params` and a pure `run(img, params, env)` that returns a new image. The generic filter dialog, live preview, Smart Filter support, Actions recording and the Filter menu pick it up from the registry. Add a Node test.
+
+**An adjustment.** Add to `ADJUSTMENT_TYPES`, `defaultParams` and `applyAdjustment` in `engine/adjust.js`, an editor in `ui/adjui.js`, and PSD mapping in `doc/io.js`.
+
+**A tool.** `registerTool({...})` in the matching `tools/` file, an icon in `icons.js`, a toolbar group entry in `ui/toolbar.js`, and options in `ui/optionsbar.js`. Paint-like tools must go through `resolveTarget` and `Surface` so masks, locks and selections are honoured.
+
+**A layer property.** Add the field to `Layer`, include it in `snapLayer`/`restoreLayer` (history), `layerSig` (render cache), `cloneLayer` in `commands.js`, and PSD read/write in `doc/io.js`. Missing any one of these produces undo or save bugs.
+
+**A panel.** Register it in `ui/panels.js` (or a new `ui/panels-<name>.js` once the split in the roadmap lands) and add it to the Window menu.
+
+**A heavy computation.** Put the maths in `engine/` as a pure function, call it through a worker, and show progress with `withBusy`.
+
+**A dependency.** Add to `devDependencies`, copy its browser build in `scripts/vendor.cjs`, load it from `src/vendor/`. Only `electron-updater` is a runtime `dependency`.
+
+**A system capability.** Add an `ipcMain.handle` in `main.js` and expose it in `preload.js`. Never enable Node integration in the renderer.
+
+## Build and release
+
+| Task | Command |
+| --- | --- |
+| Run from source | `npm install`, then `npm start` |
+| Engine tests | `for t in test/engine/*.test.mjs; do node "$t"; done` |
+| End-to-end flow (Linux) | `xvfb-run -a node test/e2e/smoke.cjs test/e2e/flow1.cjs` (needs `playwright` installed) |
+| Local installer (Windows only) | `npm run dist` |
+| Portable folder | `npm run dist:dir`, then `node scripts/winexe.cjs` |
+
+**Release pipeline.** Pushing to the `release` branch (or running the workflow by hand) starts `.github/workflows/release.yml` on a Windows runner. It reads the version from `package.json`, creates tag `v<version>` and a draft release, runs `electron-builder --win nsis --publish always`, attaches a source zip, checks that `latest.yml`, the Setup `.exe` and its blockmap are present, then publishes the release as latest. Installed copies pick it up within 6 hours or through Help › Check for Updates.
+
+So a release is: bump `version` in `package.json` on `main`, then fast-forward `release` to `main`. If the version is not bumped the workflow overwrites the existing release of that version, so always bump.
+
+## Known architectural limits
+
+- **8-bit Canvas 2D pipeline.** True 16/32-bit, real CMYK/Lab and ICC colour management need layer storage in typed arrays and a GPU compositor. This is Phase 2 of the roadmap and affects `doc/document.js`, `doc/blend.js`, every tool's `Surface`, and I/O.
+- **Whole-layer snapshots.** History stores whole layer canvases. Large documents will need tiled storage.
+- **Main-thread filters.** Most filters run on the main thread; only inpainting and Camera Raw use workers.
+- **Dense files.** Several files pack many statements per line. New code should be formatted normally; do not reformat old code outside a dedicated refactor item.
