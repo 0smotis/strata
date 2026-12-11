@@ -102,6 +102,6 @@ True high bit depth and real colour. This is the largest and riskiest phase beca
 
 ## Open questions for Noah
 
-1. Is the order above right, or should Phase 2 (16-bit and real CMYK) come before the Phase 1 features?
+1. ~~Features first or 16-bit/CMYK first?~~ **Decided 2026-12-11: features first.** Phase 1 runs before the Phase 2 build; P2.1 (design only) may still run alongside.
 2. F0.1 needs about 30 minutes of you at your PC. When suits?
 3. Code signing costs money (a certificate). Wanted, or keep the SmartScreen warning?
