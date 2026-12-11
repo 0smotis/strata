@@ -225,7 +225,7 @@ module.exports = async (win, OUT, errs) => {
   check(r && r.output === 'newDocument' && r.w === 1353 * 2 && r.h === 1800, 'super zoom result is 2× new document');
   await ev(() => NE.__setPipelineFactory(null));
 
-  const known = /Depth model unavailable|Super Zoom|JPEG artifacts model unavailable|huggingface|Failed to load resource|ERR_|net::|WebGPU Context Provider|status of 404/;
+  const known = /Depth model unavailable|Super Zoom|JPEG artifacts model unavailable|huggingface|Failed to load resource|ERR_|net::|WebGPU Context Provider|No available adapters|status of 404/;
   const unexpected = errs.filter(e => !known.test(e));
   log('console messages:', errs.length, 'unexpected:', unexpected.length);
   unexpected.forEach(e => log('  ', e.slice(0, 300)));
