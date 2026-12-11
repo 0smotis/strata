@@ -1,6 +1,6 @@
 # Strata: roadmap toward Photoshop parity
 
-_Drafted 2026-12-11 against v0.3.0. Status: **awaiting Noah's approval**. No feature work starts until it is approved._
+_Drafted 2026-12-11 against v0.3.0. Status: **approved by Noah on 2026-12-11** (features first)._
 
 ## How to use this roadmap
 

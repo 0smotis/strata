@@ -1,6 +1,6 @@
-# Strata: project instructions (draft)
+# Strata: project instructions
 
-_Draft for Noah's approval, 2026-12-11. Once approved, the text below the line becomes the project's standing instructions._
+_Approved by Noah on 2026-12-11. The text below the line is the project's standing instructions._
 
 ---
 
