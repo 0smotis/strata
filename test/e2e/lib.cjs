@@ -7,8 +7,8 @@ const OUT = process.env.STRATA_E2E_OUT || process.env.OUT || path.join(os.tmpdir
 const NETWORK = process.env.STRATA_E2E_NETWORK === '1';
 const FIXTURES = path.join(__dirname, '..', 'fixtures', 'images');
 
-// Hosts the AI features download models from. Blocked unless STRATA_E2E_NETWORK=1.
-const MODEL_HOSTS = /^https?:\/\/([^/]*\.)?(huggingface\.co|hf\.co)\//;
+// Hosts the AI features download models from (Electron URL patterns). Blocked unless STRATA_E2E_NETWORK=1.
+const MODEL_URL_PATTERNS = ['*://huggingface.co/*', '*://*.huggingface.co/*', '*://hf.co/*', '*://*.hf.co/*'];
 
 // Console errors that an offline run produces on purpose. Anything else logged as an error fails the run.
 const OFFLINE_NOISE = /Failed to load resource|net::ERR_|Failed to fetch|huggingface|WebGPU Context Provider/;
@@ -34,4 +34,4 @@ function checker(errs, tag) {
   };
 }
 
-module.exports = { OUT, NETWORK, FIXTURES, MODEL_HOSTS, OFFLINE_NOISE, shotsDir, checker };
+module.exports = { OUT, NETWORK, FIXTURES, MODEL_URL_PATTERNS, OFFLINE_NOISE, shotsDir, checker };

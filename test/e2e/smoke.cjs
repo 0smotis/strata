@@ -18,7 +18,7 @@ const { _electron: electron } = require('playwright');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { OUT, NETWORK, MODEL_HOSTS, OFFLINE_NOISE } = require('./lib.cjs');
+const { OUT, NETWORK, MODEL_URL_PATTERNS, OFFLINE_NOISE } = require('./lib.cjs');
 
 const script = process.argv[2];
 fs.mkdirSync(OUT, { recursive: true });
@@ -30,8 +30,10 @@ async function main() {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-e2e-profile-'));
   let app;
   try {
+    // No executablePath: Playwright then starts Electron from node_modules with its loader, which holds
+    // the app's 'ready' event until Playwright is attached. Without it the window can open before the
+    // debugger connects, and on Windows the launch then hangs.
     app = await electron.launch({
-      executablePath: require('electron'),
       args: [appPath, '--no-sandbox', '--disable-gpu', '--user-data-dir=' + userData],
       env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1' },
       timeout: 60000,
@@ -41,7 +43,13 @@ async function main() {
     throw e;
   }
   if (!NETWORK) {
-    await app.context().route(MODEL_HOSTS, (route) => route.abort('internetdisconnected'));
+    // Block model downloads in the main process, so every request from the window and its workers is
+    // covered. The app fails them as it would offline (net::ERR_BLOCKED_BY_CLIENT).
+    await app.evaluate(async ({ app: electronApp, session }, urls) => {
+      await electronApp.whenReady();
+      session.defaultSession.webRequest.onBeforeRequest({ urls }, (_details, callback) => callback({ cancel: true }));
+      return true;
+    }, MODEL_URL_PATTERNS);
   }
   const win = await app.firstWindow();
   const errs = [];
