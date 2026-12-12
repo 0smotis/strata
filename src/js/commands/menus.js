@@ -7,6 +7,7 @@ import { setTool } from '../ui/toolbar.js';
 import { preferencesDialog } from '../ui/dialogs/preferences.js';
 import { FILTERS, FILTER_CATEGORIES } from '../engine/filters.js';
 import { ADJUSTMENT_TYPES } from '../engine/adjust.js';
+import { isQuickCompare } from '../ui/quickcompare.js';
 
 // ---------- menu bar ----------
 const filterMenu = () => {
@@ -77,6 +78,7 @@ export const MENUS = [
     { label: 'Zoom In', cmd: 'zoomIn', key: 'Ctrl++' }, { label: 'Zoom Out', cmd: 'zoomOut', key: 'Ctrl+-' }, { label: 'Fit on Screen', cmd: 'fitOnScreen', key: 'Ctrl+0' }, { label: 'Fill Screen', cmd: 'fillScreen' }, { label: '100%', cmd: 'zoom100', key: 'Ctrl+1' }, { label: '200%', cmd: 'zoom200' }, '-',
     { label: 'Channel', sub: [['rgb', 'RGB', 'Ctrl+2'], ['r', 'Red', 'Ctrl+3'], ['g', 'Green', 'Ctrl+4'], ['b', 'Blue', 'Ctrl+5']].map(([c, n, k]) => ({ label: n, key: k, cmd: 'channelView', args: [c], check: () => (D()?.channelView || 'rgb') === c })) }, '-',
     { label: 'Proof Colors', cmd: 'proofColors', key: 'Ctrl+Y', check: () => !!D()?.proof || D()?.mode === 'cmyk' }, { label: 'Gamut Warning', cmd: 'gamutWarning', key: 'Shift+Ctrl+Y', check: () => !!D()?.gamutWarning }, '-',
+    { label: 'Quick Compare', cmd: 'quickCompare', check: () => isQuickCompare() }, '-',
     { label: 'Extras', cmd: 'toggleExtras', key: 'Ctrl+H', check: () => app.showSelEdges }, { label: 'Rulers', cmd: 'toggleRulers', key: 'Ctrl+R', check: () => app.showRulers },
     { label: 'Show', sub: [{ label: 'Grid', cmd: 'toggleGrid', key: "Ctrl+'", check: () => app.showGrid }, { label: 'Guides', cmd: 'toggleGuides', key: 'Ctrl+;', check: () => app.showGuides }] },
     { label: 'New Guide…', cmd: 'newGuide' }, { label: 'Clear Guides', cmd: 'clearGuides' }]],
