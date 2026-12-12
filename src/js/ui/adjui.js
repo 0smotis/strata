@@ -3,7 +3,9 @@ import { app, cmd } from '../state.js';
 import { el, $$, createCanvas, ctx2d, clamp, debounce } from '../util.js';
 import { ICONS } from '../icons.js';
 import { sliderRow, selectEl, checkEl, colorEl } from './common.js';
-import { ADJUSTMENT_TYPES, defaultParams, curveLUT, histogram } from '../engine/adjust.js';
+import { ADJUSTMENT_TYPES, LIGHT_VERSIONS, defaultParams, curveLUT, histogram } from '../engine/adjust.js';
+import { neutralWhiteBalance } from '../engine/raw.js';
+import { clientToLocal, toDoc } from '../view/viewport.js';
 import { GRADIENT_PRESETS, gradientCSS } from '../doc/gradient.js';
 
 const NAMES = Object.fromEntries(ADJUSTMENT_TYPES.map(a => [a.type, a.name.replace(/…$/, '')]));
@@ -48,6 +50,42 @@ export function renderAdjustmentUI(w, d, L, ADJ_ICON, opts = {}) {
   switch (type) {
     case 'brightnessContrast':
       w.append(S('Brightness', p, 'brightness', -150, 150), S('Contrast', p, 'contrast', p.legacy ? -100 : -50, 100), checkEl('Use Legacy', p.legacy, (v) => { p.legacy = v; upd(); }));
+      break;
+    case 'light': {
+      w.append(el('div', { class: 'row' }, el('label', {}, 'Version'), selectEl(LIGHT_VERSIONS, p.version, (v) => { p.version = v; upd(); rerender(); })));
+      if (p.version === 'latest') {
+        w.append(
+          S('Exposure', p, 'exposure', -5, 5, 0.01, { gradient: 'linear-gradient(90deg,#000,#fff)' }),
+          S('Contrast', p, 'contrast', -100, 100),
+          S('Highlights', p, 'highlights', -100, 100),
+          S('Shadows', p, 'shadows', -100, 100),
+          S('Whites', p, 'whites', -100, 100),
+          S('Blacks', p, 'blacks', -100, 100),
+        );
+      } else {
+        const legacy = p.version === 'legacy2007';
+        w.append(S('Brightness', p, 'brightness', -150, 150), S('Contrast', p, 'legacyContrast', legacy ? -100 : -50, 100));
+      }
+      break;
+    }
+    case 'colorVibrance': {
+      const pick = el('button', { class: 'btn', title: 'Click a neutral grey or white in the image to set Temperature and Tint', html: ICONS.eyedropper });
+      pick.append(' White Balance');
+      pick.onclick = () => pickWhiteBalance(d, L, pick, (wb) => { p.temperature = wb.temperature; p.tint = wb.tint; upd(); rerender(); });
+      w.append(el('div', { class: 'btnrow' }, pick));
+      w.append(
+        S('Temperature', p, 'temperature', -100, 100, 1, { gradient: 'linear-gradient(90deg,#3a7bd5,#ddd,#e8b62c)' }),
+        S('Tint', p, 'tint', -100, 100, 1, { gradient: 'linear-gradient(90deg,#3c3,#ddd,#d3d)' }),
+        S('Vibrance', p, 'vibrance', -100, 100),
+        S('Saturation', p, 'saturation', -100, 100, 1, { gradient: 'linear-gradient(90deg,#888,#f33)' }),
+      );
+      break;
+    }
+    case 'clarityDehaze':
+      w.append(S('Clarity', p, 'clarity', -100, 100), S('Dehaze', p, 'dehaze', -100, 100));
+      break;
+    case 'grain':
+      w.append(S('Amount', p, 'amount', 0, 100), S('Size', p, 'size', 0, 100), S('Roughness', p, 'roughness', 0, 100));
       break;
     case 'levels': {
       let ch = 'rgb';
@@ -188,3 +226,56 @@ function drawHistInto(g, arr) { let max = 0; for (let i = 1; i < 255; i++) max =
 function pctl(arr, f) { let tot = 0; for (const v of arr) tot += v; let acc = 0; for (let i = 0; i < 256; i++) { acc += arr[i]; if (acc >= tot * f) return i; } return 255; }
 function autoLevels(h, p) { for (const [c, k] of [['r', 'r'], ['g', 'g'], ['b', 'b']]) { const lo = pctl(h[k], 0.001), hi = pctl(h[k], 0.999); p.channels[c] = { ...p.channels[c], inBlack: Math.min(lo, 250), inWhite: Math.max(hi, lo + 5) }; } }
 function autoCurves(h, p) { for (const k of ['r', 'g', 'b']) { const lo = pctl(h[k], 0.001), hi = pctl(h[k], 0.999); p.channels[k] = [[lo, 0], [Math.max(hi, lo + 5), 255]]; } }
+
+// White balance eyedropper for Color and Vibrance: the next click on the canvas samples the
+// image without this layer (3×3 average) and sets Temperature and Tint so that colour is neutral.
+let wbPickCancel = null;
+function pickWhiteBalance(d, L, btn, done) {
+  if (wbPickCancel) { wbPickCancel(); return; }
+  const vpEl = document.querySelector('#viewport');
+  if (!vpEl) return;
+  btn.classList.add('on');
+  const prevCursor = vpEl.style.cursor;
+  vpEl.style.cursor = 'crosshair';
+  const cancel = () => {
+    vpEl.removeEventListener('pointerdown', onDown, true);
+    window.removeEventListener('keydown', onKey, true);
+    vpEl.style.cursor = prevCursor;
+    btn.classList.remove('on');
+    wbPickCancel = null;
+  };
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); cancel(); } };
+  const onDown = (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    cancel();
+    const lp = clientToLocal(e);
+    const pt = toDoc(lp.x, lp.y, d);
+    const x = Math.floor(pt.x);
+    const y = Math.floor(pt.y);
+    if (x < 0 || y < 0 || x >= d.width || y >= d.height) return;
+    const wasVisible = L.visible;
+    L.visible = false;
+    let c;
+    try { c = d.flatten(); } finally { L.visible = wasVisible; }
+    const x0 = Math.max(0, x - 1);
+    const y0 = Math.max(0, y - 1);
+    const pw = Math.min(d.width, x + 2) - x0;
+    const ph = Math.min(d.height, y + 2) - y0;
+    const px = ctx2d(c).getImageData(x0, y0, pw, ph).data;
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] === 0) continue;
+      r += px[i];
+      g += px[i + 1];
+      b += px[i + 2];
+      n++;
+    }
+    if (!n) return;
+    done(neutralWhiteBalance(r / n, g / n, b / n));
+  };
+  vpEl.addEventListener('pointerdown', onDown, true);
+  window.addEventListener('keydown', onKey, true);
+  wbPickCancel = cancel;
+}

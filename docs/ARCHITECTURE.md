@@ -99,12 +99,13 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `paths.js` | Path model, Bézier geometry, hit testing, curve fitting, selection to path, PSD path conversion. |
 | `gradient.js` | Gradient presets, LUTs and rendering shared by the tool, fill layers and Gradient Map. |
 | `io.js` | Open and save: PSD through `ag-psd`, raster formats, export. |
+| `adjpsd.js` | PSD mapping for the Camera Raw based adjustment layers (Light, Color and Vibrance, Clarity and Dehaze, Grain): each is written as a Curves or Brightness/Contrast fallback layer that other apps read, with Strata's settings in the document XMP keyed by layer ID and name. No DOM. |
 
 ### `src/js/engine/`: pure maths (Node and worker safe)
 
 | File | Role |
 | --- | --- |
-| `adjust.js` | The 15 adjustments, LUT builders, histogram, auto tone/contrast/colour, equalize, desaturate. |
+| `adjust.js` | The 15 classic adjustments plus the layer-only Light, Color and Vibrance, Clarity and Dehaze and Grain (marked `layerOnly`, run through `applyCameraRaw` from `raw.js`), LUT builders, histogram, auto tone/contrast/colour, equalize, desaturate. `applyAdjustment(data, type, params, width, height)`: the size is needed by the Camera Raw based types. |
 | `filters.js` | `FILTERS` registry (each entry: `name`, `category`, `params`, `run`), `FILTER_CATEGORIES`, blur primitives. |
 | `inpaint.js` | Content-aware fill (PatchMatch), healing, spot healing, source-offset search. |
 | `inpaint.worker.js`, `client.js` | Worker wrapper and the promise client `retouch(op, args)` with main-thread fallback. |
@@ -156,11 +157,11 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | Path | Role |
 | --- | --- |
 | `test/run-engine.mjs` | `npm test`. Runs every `test/engine/*.test.mjs` in its own Node process and fails if any file fails. Arguments filter by file name. |
-| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`, and `aibackends` (capability checks and each backend's request shape, with a stub `fetch`). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
+| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, the Camera Raw based adjustment layers and their PSD mapping (`adjust_layers`), `inpaint`, `neural`, `raw`, `warp`, and `aibackends` (capability checks and each backend's request shape, with a stub `fetch`). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
 | `test/e2e/run.cjs` | `npm run test:e2e`. Runs each flow in `FLOWS` through `smoke.cjs`, one fresh app per flow, and fails if any flow fails. Arguments filter by flow name. On Linux without a display it re-runs itself under `xvfb-run -a`. |
 | `test/e2e/smoke.cjs` | Playwright launcher for Electron. Starts the app from source with a temporary `--user-data-dir`, blocks model hosts unless `STRATA_E2E_NETWORK=1`, runs one flow file, and exits non-zero on a thrown error, a failed check, an uncaught page error, or a console error other than expected offline noise. |
 | `test/e2e/lib.cjs` | Shared settings (`OUT`, `NETWORK`, `FIXTURES`, the offline-noise pattern) and `checker(errs, tag)`, the assertion helper flows use. |
-| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `genbackends.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
+| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `genbackends.cjs`, `adjlayers.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
 | `test/e2e/pk.cjs` | Start check for a packaged build. Run by hand: `node test/e2e/pk.cjs [path-to-exe]`. Not part of `test:e2e`. |
 | `test/fixtures/images/` | Public-domain and CC0 sample photos from scikit-image used by the Neural Filters flow. Licences in its README. |
 | `.github/workflows/ci.yml` | Runs `npm test` and `npm run test:e2e` on Ubuntu (under xvfb) and Windows for every pull request into `main` and every push to `main`. Uploads screenshots when a run fails. |
@@ -171,7 +172,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 
 **A filter.** Add an entry to `FILTERS` in `engine/filters.js` with `name`, `category`, `params` and a pure `run(img, params, env)` that returns a new image. The generic filter dialog, live preview, Smart Filter support, Actions recording and the Filter menu pick it up from the registry. Add a Node test.
 
-**An adjustment.** Add to `ADJUSTMENT_TYPES`, `defaultParams` and `applyAdjustment` in `engine/adjust.js`, an editor in `ui/adjui.js`, and PSD mapping in `doc/io.js`.
+**An adjustment.** Add to `ADJUSTMENT_TYPES`, `defaultParams` and `applyAdjustment` in `engine/adjust.js`, an editor in `ui/adjui.js`, and PSD mapping in `doc/io.js`. Mark it `layerOnly: true` if Photoshop offers it only as an adjustment layer (it then stays out of Image › Adjustments). An adjustment `ag-psd` cannot write goes through `doc/adjpsd.js` (a fallback layer plus XMP data). Always pass the image size to `applyAdjustment`.
 
 **A tool.** `registerTool({...})` in the matching `tools/` file, an icon in `icons.js`, a toolbar group entry in `ui/toolbar.js`, and options in `ui/optionsbar.js`. Paint-like tools must go through `resolveTarget` and `Surface` so masks, locks and selections are honoured.
 

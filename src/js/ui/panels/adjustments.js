@@ -19,13 +19,18 @@ export const ADJ_ICON = {
   posterize: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="6" height="18" opacity=".3"/><rect x="9" y="3" width="6" height="18" opacity=".6"/><rect x="15" y="3" width="6" height="18"/></svg>',
   threshold: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 19c3-2 3-12 7-12s3 6 7 4V19z" fill="currentColor"/></svg>',
   gradientMap: '<svg viewBox="0 0 24 24"><defs><linearGradient id="gm"><stop offset="0" stop-color="#222"/><stop offset="1" stop-color="#ddd"/></linearGradient></defs><rect x="3" y="7" width="18" height="10" fill="url(#gm)" stroke="currentColor"/></svg>',
+  light: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="5"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg>',
+  colorVibrance: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3c3.5 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 2.5-6.5 6-11z"/><path d="M8.5 15a3.5 3.5 0 0 0 3.5 3.5" /></svg>',
+  clarityDehaze: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 8c3-2 6 2 9 0s6-2 9 0" opacity=".5"/><path d="M3 12c3-2 6 2 9 0s6-2 9 0" opacity=".75"/><path d="M5 19l4-4 3 3 4-5 3 3"/></svg>',
+  grain: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="18" height="18" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="7" cy="7" r="1"/><circle cx="12" cy="8" r=".8"/><circle cx="17" cy="6.5" r="1.1"/><circle cx="8.5" cy="12" r=".9"/><circle cx="14" cy="12.5" r="1.2"/><circle cx="6.5" cy="17" r="1.1"/><circle cx="11.5" cy="16.5" r=".8"/><circle cx="17" cy="17" r="1"/></svg>',
   selectiveColor: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="8" height="8" fill="#e33" stroke="none"/><rect x="13" y="3" width="8" height="8" fill="#3c3" stroke="none"/><rect x="3" y="13" width="8" height="8" fill="#36e" stroke="none"/><rect x="13" y="13" width="8" height="8"/></svg>',
 };
 // ---------- Adjustments panel ----------
 export function adjustmentsPanel(body) {
   body.append(el('div', { style: { padding: '8px 10px 0', color: 'var(--text2)' } }, 'Add an adjustment'));
   const g = el('div', { class: 'adjgrid' });
-  for (const a of ADJUSTMENT_TYPES) g.append(el('button', { class: 'ibtn', title: a.name, html: ADJ_ICON[a.type] || ICONS.adjust, onclick: () => cmd('newAdjustmentLayer', a.type) }));
+  // As in Photoshop, the panel offers Light in place of Brightness/Contrast (its legacy versions).
+  for (const a of ADJUSTMENT_TYPES) if (a.type !== 'brightnessContrast') g.append(el('button', { class: 'ibtn', title: a.name, html: ADJ_ICON[a.type] || ICONS.adjust, onclick: () => cmd('newAdjustmentLayer', a.type) }));
   body.append(g);
   body.append(el('div', { style: { padding: '4px 10px', color: 'var(--text2)' } }, 'Fill layers'));
   const g2 = el('div', { class: 'adjgrid' });
