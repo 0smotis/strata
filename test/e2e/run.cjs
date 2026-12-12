@@ -11,7 +11,7 @@ const path = require('path');
 // pk.cjs is not listed: it checks a packaged build and is run by hand (see the file).
 const FLOWS = [
   'flow1', 'flow2', 'flow3', 'flow4', 'flow5', 'flow6', 'flow7', 'flow8', 'flow9', 'flow10',
-  'cameraraw', 'neural', 'warps', 'quickcompare',
+  'cameraraw', 'neural', 'warps', 'genbackends', 'quickcompare',
 ];
 
 if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY && !process.env.STRATA_E2E_XVFB) {

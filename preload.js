@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('host', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setSettings: (s) => ipcRenderer.invoke('settings:set', s),
   generate: (req) => ipcRenderer.invoke('ai:generate', req),
+  aiBackends: () => ipcRenderer.invoke('ai:backends'),
+  aiCheck: (op, provider, refCount) => ipcRenderer.invoke('ai:check', op, provider, refCount),
   info: () => ipcRenderer.invoke('app:info'),
   pathForFile: (f) => { try { return webUtils.getPathForFile(f); } catch { return null; } },
   setTitle: (t) => ipcRenderer.send('win:title', t),
