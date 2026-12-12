@@ -26,7 +26,54 @@ function updatesBox() {
   return el('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } }, status, el('div', { class: 'row' }, el('label', {}, 'GitHub token'), tok), el('div', { class: 'btnrow', style: { display: 'flex', gap: '6px' } }, saveBtn, clearBtn, checkBtn, installBtn), auto);
 }
 
+// ---------- Pen input ----------
+// Electron runs on Chromium, which reads pens on Windows only through Windows Ink (pointer events).
+// There is no WinTab path to switch to, so the WinTab choice is shown but cannot be selected, and the
+// pad below lets the user check what Strata actually receives from their pen.
+export const PEN_LIMIT_NOTE = 'Strata reads pens through Windows Ink, the only pen input Chromium (which Strata is built on) supports. WinTab cannot be turned on. If pen pressure does nothing, turn on Windows Ink for Strata in your tablet driver (for Wacom: Wacom Tablet Properties › Mapping › Use Windows Ink), then try the pad below.';
+function penBox() {
+  const mode = el('select', { 'data-pref': 'penInput' },
+    el('option', { value: 'ink', selected: true }, 'Windows Ink'),
+    el('option', { value: 'wintab', disabled: true }, 'WinTab (not available in Strata)'));
+  mode.addEventListener('keydown', (e) => e.stopPropagation());
+  const readout = el('div', { class: 'note', 'data-pen-readout': '' }, 'Draw on the pad with your pen to test it.');
+  const pad = el('canvas', { width: 520, height: 70, 'data-pen-pad': '', style: { width: '520px', height: '70px', background: 'var(--bg2, #222)', borderRadius: '4px', touchAction: 'none', cursor: 'crosshair' } });
+  const g = pad.getContext('2d');
+  let last = null;
+  let maxP = 0;
+  const pos = (e) => { const r = pad.getBoundingClientRect(); return { x: (e.clientX - r.left) * pad.width / r.width, y: (e.clientY - r.top) * pad.height / r.height }; };
+  const show = (e) => {
+    const pen = e.pointerType === 'pen';
+    if (pen) maxP = Math.max(maxP, e.pressure || 0);
+    const kind = { pen: 'Pen', mouse: 'Mouse', touch: 'Touch' }[e.pointerType] || e.pointerType;
+    const pr = pen ? `pressure ${(e.pressure || 0).toFixed(2)} (highest ${maxP.toFixed(2)}), tilt ${e.tiltX || 0}°/${e.tiltY || 0}°` : 'no pressure (Strata uses full pressure for mice)';
+    readout.textContent = `Input: ${kind}, ${pr}.` + (pen && maxP === 0 ? ' The pen reports no pressure: check that Windows Ink is on in the tablet driver.' : '');
+  };
+  pad.addEventListener('pointerdown', (e) => { try { pad.setPointerCapture(e.pointerId); } catch {} last = pos(e); maxP = 0; show(e); });
+  pad.addEventListener('pointermove', (e) => {
+    if (!last) return;
+    const p = pos(e);
+    const w = e.pointerType === 'pen' ? 1 + (e.pressure || 0) * 10 : 4;
+    g.strokeStyle = '#9ab'; g.lineCap = 'round'; g.lineWidth = w;
+    g.beginPath(); g.moveTo(last.x, last.y); g.lineTo(p.x, p.y); g.stroke();
+    last = p; show(e);
+  });
+  const end = () => { last = null; };
+  pad.addEventListener('pointerup', end);
+  pad.addEventListener('pointercancel', end);
+  const clear = el('button', { class: 'btn quiet', onclick: () => { g.clearRect(0, 0, pad.width, pad.height); readout.textContent = 'Draw on the pad with your pen to test it.'; } }, 'Clear');
+  return el('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+    el('div', { class: 'row' }, el('label', {}, 'Pen input'), mode),
+    el('div', { class: 'note' }, PEN_LIMIT_NOTE),
+    pad, el('div', { class: 'row' }, readout, clear));
+}
+
 // ---------- Preferences ----------
+function prefCheck(label, key, value, onChange) {
+  const c = checkEl(label, value, onChange);
+  c.input.dataset.pref = key;
+  return c;
+}
 export async function preferencesDialog() {
   const s = { ...app.settings };
   const sec = (t) => el('div', { style: { fontWeight: 600, marginTop: '6px' } }, t);
@@ -55,6 +102,12 @@ export async function preferencesDialog() {
     el('div', { class: 'row' }, el('label', {}, 'History States'), numField({ value: s.historyStates || 50, min: 5, max: 1000, width: 70, onChange: (v) => s.historyStates = v })),
     checkEl('Zoom with scroll wheel', !!s.wheelZoom, (v) => s.wheelZoom = v),
     el('div', { class: 'row' }, el('label', {}, 'Grid every'), numField({ value: s.gridSize || 100, min: 2, max: 5000, unit: 'px', width: 70, onChange: (v) => s.gridSize = v }), el('span', { class: 'muted' }, 'Subdivisions'), numField({ value: s.gridSub || 4, min: 1, max: 100, width: 50, onChange: (v) => s.gridSub = v })),
+    sec('File Handling'),
+    prefCheck('Open JPEG without Background layer', 'openWithoutBackground', !!s.openWithoutBackground, (v) => s.openWithoutBackground = v),
+    el('div', { class: 'note' }, 'Opens JPEG files, and other flat images such as PNG or WebP without transparency, as a normal layer (Layer 0) instead of a locked Background layer.'),
+    el('div', { class: 'note' }, 'To choose which formats File › Save As offers, use Edit › Customize Save Dialog File Formats.'),
+    sec('Pen Input'),
+    penBox(),
     sec('Generative AI'),
     ...backendRow('Image backend', 'genProvider', 'image', 'None (empty prompt → local fill only)'),
     ...backendRow('Text backend', 'textProvider', 'text', 'None'),

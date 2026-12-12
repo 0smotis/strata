@@ -40,7 +40,7 @@ export const MENUS = [
     { label: 'Puppet Warp', cmd: 'puppetWarp' }, { label: 'Perspective Warp', cmd: 'perspectiveWarp' },
     { label: 'Free Transform', cmd: 'freeTransform', key: 'Ctrl+T' },
     { label: 'Transform', sub: [{ label: 'Rotate 180°', cmd: 'transformOp', args: ['rot180'] }, { label: 'Rotate 90° Clockwise', cmd: 'transformOp', args: ['rot90'] }, { label: 'Rotate 90° Counter Clockwise', cmd: 'transformOp', args: ['rot-90'] }, '-', { label: 'Flip Horizontal', cmd: 'transformOp', args: ['flipH'] }, { label: 'Flip Vertical', cmd: 'transformOp', args: ['flipV'] }, '-', { label: 'Warp', cmd: 'warpTransform' }] }, '-', { label: 'Define Brush Preset…', enabled: () => false }, '-',
-    { label: 'Keyboard Shortcuts…', cmd: 'shortcuts', key: 'Alt+Shift+Ctrl+K' }, { label: 'Preferences…', cmd: 'preferences', key: 'Ctrl+K' }]],
+    { label: 'Keyboard Shortcuts…', cmd: 'shortcuts', key: 'Alt+Shift+Ctrl+K' }, { label: 'Customize Save Dialog File Formats…', cmd: 'customizeSaveFormats' }, { label: 'Preferences…', cmd: 'preferences', key: 'Ctrl+K' }]],
   ['Image', () => [
     { label: 'Mode', sub: () => [['bitmap', 'Bitmap…'], ['grayscale', 'Grayscale'], ['indexed', 'Indexed Color…'], ['rgb', 'RGB Color'], ['cmyk', 'CMYK Color (soft proof)'], ['lab', 'Lab Color']].map(([m, n]) => ({ label: n, check: () => (D()?.mode || 'rgb') === m, cmd: 'setMode', args: [m], enabled: () => !!D() && m !== 'lab' })).concat(['-', { label: '8 Bits/Channel', check: true, cmd: 'bitDepth', args: [8] }, { label: '16 Bits/Channel', cmd: 'bitDepth', args: [16] }, { label: '32 Bits/Channel', cmd: 'bitDepth', args: [32] }]) },
     { label: 'Adjustments', sub: adjustSub }, '-',

@@ -1,15 +1,24 @@
 // File menu commands.
-import { D, hasDoc, addDoc, closeDoc, openPaths, saveDoc, placeCanvas } from './shared.js';
+import { D, hasDoc, addDoc, closeDoc, openPaths, saveDoc, placeCanvas, backgroundToLayer } from './shared.js';
 import { app, defineCommands } from '../state.js';
 import { toast, confirmBox } from '../ui/common.js';
 import { newDocument } from '../doc/document.js';
 import { openBytes, exportBytes, basename, canvasFromBytes } from '../doc/io.js';
 import { newDocDialog } from '../ui/dialogs/newdoc.js';
 import { exportDialog } from '../ui/dialogs/export.js';
+import { saveFormatsDialog } from '../ui/dialogs/saveformats.js';
 
 defineCommands({
   // File
-  newDoc: { run: async () => { const o = await newDocDialog(); if (o) addDoc(newDocument(o)); } },
+  newDoc: {
+    run: async () => {
+      const o = await newDocDialog();
+      if (!o) return;
+      const doc = newDocument(o);
+      if (o.noBackground) backgroundToLayer(doc, 'Layer 1');
+      addDoc(doc);
+    },
+  },
   open: { run: async () => { const ps = await window.host.openDialog({}); if (ps.length) await openPaths(ps); } },
   openRecent: { run: (p) => openPaths([p]) },
   clearRecent: { run: async () => { app.recent = await window.host.clearRecent(); app.emit('recent'); } },
@@ -34,5 +43,15 @@ defineCommands({
     placeCanvas(c, basename(ps[0]).replace(/\.[^.]+$/, ''));
   } },
   exit: { run: () => window.close() },
+  // Edit › Customize Save Dialog File Formats (lives here with Save As, which it configures).
+  customizeSaveFormats: {
+    run: async () => {
+      const list = await saveFormatsDialog(app.settings.saveFormats);
+      if (!list) return;
+      app.settings = { ...app.settings, saveFormats: list };
+      await window.host.setSettings(app.settings);
+      toast('Save As formats updated', 'ok', 1500);
+    },
+  },
 
 });

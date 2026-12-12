@@ -2,7 +2,7 @@
 import { app } from '../../state.js';
 import { el, $$, clamp } from '../../util.js';
 import { ICONS } from '../../icons.js';
-import { modal, selectEl } from '../common.js';
+import { modal, selectEl, checkEl } from '../common.js';
 
 // ---------- New Document ----------
 const PRESETS = {
@@ -20,7 +20,14 @@ export async function newDocDialog() {
   let cat = 'Recent';
   const name = el('input', { type: 'text', value: 'Untitled-' + (app.docs.length + 1) });
   const W = el('input', { type: 'number', value: 2100, min: 1, max: 30000 }), H = el('input', { type: 'number', value: 1500, min: 1, max: 30000 }), R = el('input', { type: 'number', value: 300, min: 1, max: 9999 });
-  const bg = selectEl([['#ffffff', 'White'], ['#000000', 'Black'], ['bg', 'Background Color'], ['transparent', 'Transparent']], '#ffffff');
+  const bg = selectEl([['#ffffff', 'White'], ['#000000', 'Black'], ['bg', 'Background Color'], ['transparent', 'Transparent']], '#ffffff', () => syncNoBg());
+  // Fill colour on a normal layer instead of a locked Background. Remembered between documents.
+  let noBgOn = false; try { noBgOn = localStorage.getItem('strata.newDocNoBackground') === '1'; } catch {}
+  const noBg = checkEl('Create without Background layer', noBgOn, (v) => { noBgOn = v; });
+  noBg.title = 'Put the background colour on a normal, unlocked layer (Layer 1) instead of a locked Background layer.';
+  noBg.input.dataset.pref = 'newDocNoBackground';
+  const syncNoBg = () => { noBg.input.disabled = bg.value === 'transparent'; noBg.style.opacity = noBg.input.disabled ? '0.5' : ''; };
+  syncNoBg();
   const tabs = el('div', { class: 'tabsx' }), grid = el('div', { class: 'presets' });
   const draw = () => {
     tabs.innerHTML = ''; grid.innerHTML = '';
@@ -41,13 +48,15 @@ export async function newDocDialog() {
     el('div', { class: 'row' }, el('label', {}, 'Height'), H, swap),
     el('div', { class: 'row' }, el('label', {}, 'Resolution'), R, el('span', { class: 'muted' }, 'Pixels/Inch')),
     el('div', { class: 'row' }, el('label', {}, 'Color Mode'), selectEl([['rgb', 'RGB Color'], ['gray', 'Grayscale']], 'rgb'), selectEl([['8', '8 bit']], '8')),
-    el('div', { class: 'row' }, el('label', {}, 'Background'), bg));
+    el('div', { class: 'row' }, el('label', {}, 'Background'), bg),
+    el('div', { class: 'row' }, el('label', {}, ''), noBg));
   const body = el('div', { class: 'newdoc' }, el('div', {}, tabs, grid), side);
   draw();
   const val = () => {
     const w = clamp(Math.round(Number(W.value)), 1, 30000), h = clamp(Math.round(Number(H.value)), 1, 30000), r = Number(R.value) || 72;
     try { const rs = [['Custom', w, h, r], ...recent.filter(x => !(x[1] === w && x[2] === h))].slice(0, 9); localStorage.setItem('strata.recentSizes', JSON.stringify(rs)); } catch {}
-    return { name: name.value || 'Untitled', width: w, height: h, resolution: r, background: bg.value === 'bg' ? app.bg : bg.value };
+    try { localStorage.setItem('strata.newDocNoBackground', noBgOn ? '1' : '0'); } catch {}
+    return { name: name.value || 'Untitled', width: w, height: h, resolution: r, background: bg.value === 'bg' ? app.bg : bg.value, noBackground: noBgOn && bg.value !== 'transparent' };
   };
   for (const i of [name, W, H, R]) i.onkeydown = (e) => { if (e.key !== 'Enter' && e.key !== 'Escape') e.stopPropagation(); };
   return modal({ title: 'New Document', body, onOpen: (a) => api = a, buttons: [{ label: 'Close', value: null }, { label: 'Create', value: val, primary: true }] });
