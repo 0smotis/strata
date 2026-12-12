@@ -335,3 +335,34 @@ input[type=color] { width: 26px; height: 20px; border: 1px solid var(--line2); p
 #timeline .tl-frame .n { position: absolute; left: 4px; top: 2px; font-size: 10px; color: var(--text3); }
 #timeline .tl-frame select { height: 18px; font-size: 10px; width: 90px; }
 #timeline .tl-ctrls { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-top: 1px solid var(--line); }
+
+/* Layer Style dialog */
+.fx-dialog { display: flex; gap: 14px; height: min(620px, 72vh); }
+.fx-left { width: 190px; flex: none; display: flex; flex-direction: column; gap: 1px; border-right: 1px solid var(--line); padding-right: 8px; overflow-y: auto; }
+.fx-item { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 3px; cursor: default; white-space: nowrap; }
+.fx-item.sub { padding-left: 26px; }
+.fx-item.sel { background: var(--bg5); }
+.fx-item .grow { flex: 1; }
+.fx-plus { background: none; border: 1px solid var(--line); color: var(--text2); border-radius: 3px; width: 18px; height: 18px; line-height: 14px; padding: 0; }
+.fx-foot { display: flex; gap: 4px; margin-top: auto; padding-top: 8px; }
+.fx-foot .grow { flex: 1; }
+.fx-foot .btn { padding: 2px 7px; min-width: 0; }
+.fx-right { flex: 1; min-width: 400px; display: flex; flex-direction: column; gap: 7px; overflow-y: auto; padding-right: 4px; }
+.fx-title { font-weight: 600; }
+.fx-sec { color: var(--text2); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-top: 6px; border-bottom: 1px solid var(--line); padding-bottom: 2px; }
+.fx-side { width: 110px; flex: none; display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.fx-swatch { width: 72px; height: 72px; border: 1px solid var(--line); align-self: center; }
+.fx-inline { display: inline-flex; align-items: center; gap: 6px; }
+.fx-thumb { width: 40px; height: 40px; border: 1px solid var(--line); cursor: pointer; }
+.fx-drop { padding: 0 6px; min-width: 0; }
+.fx-dial { width: 36px; height: 36px; cursor: crosshair; }
+.fx-defs { display: flex; gap: 8px; justify-content: center; margin-top: 8px; }
+.fx-warn { color: #e8913a; font-size: 11px; }
+.fx-gradbar { width: 180px; height: 18px; border: 1px solid var(--line); border-radius: 2px; }
+.fx-patgrid, .fx-stylegrid { display: grid; grid-template-columns: repeat(auto-fill, 52px); gap: 6px; max-width: 420px; }
+.fx-patcell, .fx-stylecell { width: 48px; height: 48px; border: 2px solid transparent; border-radius: 3px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.fx-patcell.sel, .fx-patcell:hover, .fx-stylecell:hover { border-color: var(--accent, #4a8be0); }
+.fx-birow { display: flex; flex-direction: column; gap: 2px; margin-left: 118px; }
+.fx-bilabel { display: flex; gap: 10px; font-size: 11px; color: var(--text2); }
+.fx-blendif { width: 268px; height: 30px; cursor: ew-resize; }
+.fx-curve { width: 256px; height: 256px; border: 1px solid var(--line); cursor: crosshair; }
