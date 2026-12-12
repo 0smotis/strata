@@ -10,6 +10,9 @@ import { colorPickerDialog } from '../ui/dialogs/colorpicker.js';
 import { layerStyleDialog } from '../ui/dialogs/layerstyle.js';
 import { defaultParams } from '../engine/adjust.js';
 import { adjName } from '../ui/adjui.js';
+import { cameraSource, cameraAngles, regenerate as regenerateViewpoint } from '../ai/viewpoint.js';
+import { cameraAnglesDialog } from '../ui/rotateobject.js';
+import { cameraPreset } from '../engine/viewpoint.js';
 
 defineCommands({
   // Layer
@@ -122,8 +125,9 @@ defineCommands({
   } },
   selectLayerRel: { enabled: hasLayer, run: (dir) => { const d = D(), flat = d.all(); const i = flat.findIndex(l => l.id === d.activeId); const n = flat[clamp(i + dir, 0, flat.length - 1)]; if (n) d.setActive(n.id); } },
   selectAllLayers: { enabled: hasDoc, run: () => { const d = D(); d.selectedIds = new Set(d.all().filter(l => !l.locks.background).map(l => l.id)); d.emit('layers'); } },
+  newCameraAnglesLayer: { enabled: hasDoc, run: (preset) => cameraAnglesCmd(preset) },
   pickVariant: { run: (id, k) => { const d = D(), L = d.find(id); if (!L?.generative) return; L.generative.index = k; L.canvas = cloneCanvas(L.generative.variants[k]); L.touch(true); d.commit('Generative Variation', 'sparkle'); } },
-  generateMore: { run: async (id, prompt) => { const d = D(), L = d.find(id); if (!L?.generative) return; const G = L.generative; const m = d.maskAlpha(L, d.width, d.height); const prevSel = d.selection; d.selection = m; d.selBounds = alphaBounds(m); try { await withBusy('Generating…', async (prog) => { const r = await app.ai.generativeFill(d, prompt, { count: 3, onProgress: prog }); const off = { x: r.rect.x - L.x, y: r.rect.y - L.y }; for (const v of r.variants) { const c = createCanvas(L.canvas.width, L.canvas.height); ctx2d(c).drawImage(v, off.x, off.y); G.variants.push(c); } G.prompt = prompt; G.index = G.variants.length - 1; L.canvas = cloneCanvas(G.variants[G.index]); L.touch(true); }); } catch (e) { handleGenErr(e); } finally { d.selection = prevSel; d.selBounds = prevSel ? alphaBounds(prevSel) : null; } d.commit('Generate', 'sparkle'); } },
+  generateMore: { run: async (id, prompt) => { const d = D(), L = d.find(id); if (!L?.generative) return; const G = L.generative; if (G.viewpoint) return moreViewpoints(d, L, prompt); const m = d.maskAlpha(L, d.width, d.height); const prevSel = d.selection; d.selection = m; d.selBounds = alphaBounds(m); try { await withBusy('Generating…', async (prog) => { const r = await app.ai.generativeFill(d, prompt, { count: 3, onProgress: prog }); const off = { x: r.rect.x - L.x, y: r.rect.y - L.y }; for (const v of r.variants) { const c = createCanvas(L.canvas.width, L.canvas.height); ctx2d(c).drawImage(v, off.x, off.y); G.variants.push(c); } G.prompt = prompt; G.index = G.variants.length - 1; L.canvas = cloneCanvas(G.variants[G.index]); L.touch(true); }); } catch (e) { handleGenErr(e); } finally { d.selection = prevSel; d.selBounds = prevSel ? alphaBounds(prevSel) : null; } d.commit('Generate', 'sparkle'); } },
 
 });
 
@@ -141,4 +145,52 @@ async function layerVia(cut) {
   if (cut) { const lg = ctx2d(L.canvas); if (L.locks.background) { const f = createCanvas(d.width, d.height), fg = ctx2d(f); fg.fillStyle = app.bg; fg.fillRect(0, 0, d.width, d.height); fg.globalCompositeOperation = 'destination-in'; fg.drawImage(d.selection, 0, 0); lg.drawImage(f, -L.x, -L.y); } else { lg.globalCompositeOperation = 'destination-out'; lg.drawImage(d.selection, -L.x, -L.y); lg.globalCompositeOperation = 'source-over'; } L.touch(true); }
   const n = new Layer('pixel', { name: d.nextName('Layer'), canvas: c });
   d.addLayer(n); d.commit(cut ? 'Layer Via Cut' : 'Layer Via Copy', 'layers');
+}
+
+// Layer › New Camera Angles Layer. Re-renders the visible image from a preset into a new layer at
+// the top of the stack; the existing layers stay as they are.
+async function cameraAnglesCmd(preset) {
+  const d = D();
+  const source = cameraSource(d);
+  const o = await cameraAnglesDialog({ source, preset: cameraPreset(preset) ? preset : null });
+  if (!o) return;
+  try {
+    await withBusy('Generating camera angle…', async (prog) => {
+      const r = await cameraAngles(d, o.preset, { count: o.count, source, onProgress: prog });
+      const N = new Layer('pixel', { name: 'Camera Angles (' + cameraPreset(o.preset).label + ')' });
+      N.canvas = cloneCanvas(r.variants[0]);
+      N.generative = { prompt: r.prompt, variants: r.variants, index: 0, viewpoint: { type: 'camera', preset: o.preset, source } };
+      const top = d.layers[d.layers.length - 1];
+      d.addLayer(N, { above: top ? top.id : null });
+      d.commit('New Camera Angles Layer', 'sparkle');
+      app.emit('show-panel', 'properties');
+    });
+  } catch (e) {
+    handleGenErr(e, 'Camera Angles');
+  }
+}
+
+// Generate in the Properties panel for a Rotate Object or Camera Angles layer: one more variation
+// from the stored source, with the (possibly edited) instruction.
+async function moreViewpoints(d, L, prompt) {
+  const G = L.generative;
+  const title = G.viewpoint.type === 'rotate' ? 'Rotate Object' : 'Camera Angles';
+  try {
+    await withBusy('Generating…', async (prog) => {
+      const outs = await regenerateViewpoint(G, prompt, { count: 1, onProgress: prog });
+      for (const v of outs) {
+        const c = createCanvas(L.canvas.width, L.canvas.height);
+        ctx2d(c).drawImage(v, 0, 0, c.width, c.height);
+        G.variants.push(c);
+      }
+      if (prompt && prompt.trim()) G.prompt = prompt;
+      G.index = G.variants.length - 1;
+      L.canvas = cloneCanvas(G.variants[G.index]);
+      L.touch(true);
+    });
+  } catch (e) {
+    handleGenErr(e, title);
+    return;
+  }
+  d.commit('Generate', 'sparkle');
 }

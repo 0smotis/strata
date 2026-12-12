@@ -1,6 +1,6 @@
 # Strata: architecture and module map
 
-_Last updated 2026-12-12, against `main` at v0.3.0 plus F0.2 (test and CI harness), F0.3 (big files split) and P4.5 (generative backend capabilities)._
+_Last updated 2026-12-12, against `main` at v0.3.0 plus F0.2 (test and CI harness), F0.3 (big files split), P4.5 (generative backend capabilities) and P4.9 (Rotate Object and Camera Angles)._
 
 ## Shape of the app
 
@@ -73,9 +73,9 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `index.js` | Loads every command module and re-exports `MENUS`, `SHORTCUTS`, `allCommandEntries`, `addDoc`, `openPaths`, `placeCanvas`. |
 | `shared.js` | Helpers used by more than one area: `D`/`hasDoc`/`hasLayer`/`hasSel`, document management (`addDoc`, `closeDoc`, `openPaths`, `saveDoc`), `record`, pixel helpers (`imgOf`, `canvasOfImg`, `blendWithSelection`, `cloneLayer`, `mergeInto`, `boundsOf`), `runFilter`, `runAdjustment`, Smart Filters (`smartFilterAdd`, `smartFilterEdit`), `numPrompt`, `smartFromCanvas`, `placeCanvas`, `handleGenErr`. |
 | `file.js` | File menu: new, open, close, save, revert, export, Place Embedded, exit. |
-| `edit.js` | Edit menu: undo/redo, clipboard, Clear, Fill, Stroke, Content-Aware Fill, Generative Fill and Expand, transforms, Preferences, Keyboard Shortcuts. |
+| `edit.js` | Edit menu: undo/redo, clipboard, Clear, Fill, Stroke, Content-Aware Fill, Generative Fill and Expand, Rotate Object, transforms, Preferences, Keyboard Shortcuts. |
 | `image.js` | Image menu: adjustments, auto corrections, Image Size, Canvas Size, rotation, Crop, Trim, Duplicate, Remove Background. |
-| `layer.js` | Layer menu: new, duplicate, delete, fill and adjustment layers, masks, vector masks, clipping, groups, arrange, align, rasterize, merge, layer styles. |
+| `layer.js` | Layer menu: new, duplicate, delete, fill and adjustment layers, New Camera Angles Layer, generative layer variations (`pickVariant`, `generateMore`), masks, vector masks, clipping, groups, arrange, align, rasterize, merge, layer styles. |
 | `select.js` | Select menu: All, Deselect, Inverse, Color Range, Subject, Sky, Select and Mask, Modify, Grow, Similar, Quick Mask. |
 | `filter.js` | Filter menu: run a filter, Last Filter, Liquify. |
 | `view.js` | View menu: zoom, channel view, Proof Colors, Gamut Warning, extras, rulers, grid, guides. |
@@ -110,6 +110,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `inpaint.worker.js`, `client.js` | Worker wrapper and the promise client `retouch(op, args)` with main-thread fallback. |
 | `raw.js` | Camera Raw pipeline: white balance, tone, curve, detail, colour mixer, grading, optics, geometry, effects, presets, auto. |
 | `raw.worker.js` | Worker holding full, preview and draft images for the Camera Raw dialog. |
+| `viewpoint.js` | Rotate Object and Camera Angles, pure half: the instructions sent to the backend (`rotatePrompt`, `cameraPrompt`, `CAMERA_PRESETS`), the padded square a rotated object is drawn in (`rotateArea`), choosing a flat key colour the object does not use (`pickKeyColor`), and keying it back out with colour decontamination (`keyOut`), which leaves the image whole when the backend repainted the background. |
 | `warp.js` | Triangle rasteriser, puppet mesh and ARAP solver, homographies for Perspective Warp, Bézier warp nets and presets. |
 
 ### `src/js/tools/`
@@ -139,6 +140,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `warps.js` | Puppet Warp, Perspective Warp and Warp on-canvas workspaces. |
 | `neural.js` | Neural Filters workspace. |
 | `timeline.js` | Timeline strip. |
+| `rotateobject.js` | Rotate Object dialog (Rotate and Tumble sliders, drag on a turning preview card, view buttons, variations) and New Camera Angles Layer dialog (six presets). Both show which backends support them through `backendNote`. |
 
 ### `src/js/ai/`
 
@@ -149,6 +151,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `select.js` | Select Subject and Remove Background (`briaai/RMBG-1.4` or MODNet), Select Sky (SegFormer ADE). |
 | `remove.js` | Remove tool and empty-prompt Generative Fill: LaMa ONNX with Content-Aware Fill as fallback. |
 | `generate.js` | Everything that calls a generative backend: `generativeFill` (Generative Fill and Expand), and the shared calls later features use: `editImage` (edit by instruction, with reference images), `imageToImage` (with a strength), `upscaleImage`, `textRequest` (LLM, optionally with images). Also `backendInfo`, `backendsThatCan` and `checkCapability`. A call the chosen backend cannot do throws an error with `needsProvider` set before any image is sent; `handleGenErr` in `commands/shared.js` turns that into a dialog with Open Preferences. |
+| `viewpoint.js` | Rotate Object (`prepareRotate`, `rotateObject`) and Camera Angles (`cameraSource`, `cameraAngles`), plus `regenerate` for Generate in the Properties panel. Rotate Object puts the layer's cut-out on a key colour inside a padded square, asks the backend for the new angle through `app.ai.editImage`, and keys the colour out of the result. The layer it makes keeps `generative.viewpoint` (`type` `rotate` or `camera`, the source sent, angles or preset), so Edit › Rotate Object on it reopens with the last angles (Edit Rotation) and Generate reuses the source. Like `generative`, this is not saved in PSD. |
 | `neural.js` | Neural Filters engine: model registry (`NEURAL_MODELS`: Swin2SR ×2/×4, Swin2SR JPEG, Depth Anything v2), pure post-processing for every filter, filter stack runner. |
 
 ### `test/`
@@ -156,11 +159,11 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | Path | Role |
 | --- | --- |
 | `test/run-engine.mjs` | `npm test`. Runs every `test/engine/*.test.mjs` in its own Node process and fails if any file fails. Arguments filter by file name. |
-| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`, and `aibackends` (capability checks and each backend's request shape, with a stub `fetch`). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
+| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`, `viewpoint`, and `aibackends` (capability checks and each backend's request shape, with a stub `fetch`). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
 | `test/e2e/run.cjs` | `npm run test:e2e`. Runs each flow in `FLOWS` through `smoke.cjs`, one fresh app per flow, and fails if any flow fails. Arguments filter by flow name. On Linux without a display it re-runs itself under `xvfb-run -a`. |
 | `test/e2e/smoke.cjs` | Playwright launcher for Electron. Starts the app from source with a temporary `--user-data-dir`, blocks model hosts unless `STRATA_E2E_NETWORK=1`, runs one flow file, and exits non-zero on a thrown error, a failed check, an uncaught page error, or a console error other than expected offline noise. |
 | `test/e2e/lib.cjs` | Shared settings (`OUT`, `NETWORK`, `FIXTURES`, the offline-noise pattern) and `checker(errs, tag)`, the assertion helper flows use. |
-| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `genbackends.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
+| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `genbackends.cjs`, `viewpoint.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
 | `test/e2e/pk.cjs` | Start check for a packaged build. Run by hand: `node test/e2e/pk.cjs [path-to-exe]`. Not part of `test:e2e`. |
 | `test/fixtures/images/` | Public-domain and CC0 sample photos from scikit-image used by the Neural Filters flow. Licences in its README. |
 | `.github/workflows/ci.yml` | Runs `npm test` and `npm run test:e2e` on Ubuntu (under xvfb) and Windows for every pull request into `main` and every push to `main`. Uploads screenshots when a run fails. |
@@ -185,7 +188,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 
 **A test.** An engine change gets checks in the matching `test/engine/*.test.mjs` (or a new `<module>.test.mjs`, which `npm test` picks up by itself). A user-facing feature gets an Electron flow: a new `test/e2e/<name>.cjs` exporting `async (win, OUT, errs) => {}` that uses `checker(errs, '<name>')` from `lib.cjs`, added to `FLOWS` in `test/e2e/run.cjs`. Flows must pass offline: model downloads are blocked by default, so test AI features through their graceful failure or a stand-in model.
 
-**A generative feature.** Call `editImage`, `imageToImage`, `upscaleImage` or `textRequest` from `ai/generate.js` (or `app.ai`) and pass errors to `handleGenErr`. To show which backends a dialog's feature works with, use `backendsThatCan(op)`. A new operation or backend goes in `aibackends.js`: declare it in `BACKENDS[id].caps`, add its label to `OPS`, implement it in `IMPL[id]`, add any key to `SECRET_KEYS` and a field in Preferences, and add request-shape checks to `test/engine/aibackends.test.mjs`.
+**A generative feature.** Call `editImage`, `imageToImage`, `upscaleImage` or `textRequest` from `ai/generate.js` (or `app.ai`) and pass errors to `handleGenErr`. To show which backends a dialog's feature works with, use `backendsThatCan(op)`, or put `backendNote(op)` from `ui/rotateobject.js` in the dialog. Pass the feature's name as the second argument of `handleGenErr` so the dialog is titled for it. A new operation or backend goes in `aibackends.js`: declare it in `BACKENDS[id].caps`, add its label to `OPS`, implement it in `IMPL[id]`, add any key to `SECRET_KEYS` and a field in Preferences, and add request-shape checks to `test/engine/aibackends.test.mjs`.
 
 **A dependency.** Add to `devDependencies`, copy its browser build in `scripts/vendor.cjs`, load it from `src/vendor/`. Only `electron-updater` is a runtime `dependency`.
 

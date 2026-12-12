@@ -14,6 +14,8 @@ import { colorPickerDialog } from '../ui/dialogs/colorpicker.js';
 import { preferencesDialog } from '../ui/dialogs/preferences.js';
 import { shortcutsDialog } from '../ui/dialogs/shortcuts.js';
 import { retouch } from '../engine/client.js';
+import { canRotateLayer, prepareRotate, rotateObject } from '../ai/viewpoint.js';
+import { rotateObjectDialog } from '../ui/rotateobject.js';
 
 defineCommands({
   // Edit
@@ -52,6 +54,7 @@ defineCommands({
     if (prompt == null) return;
     await generativeFillCmd(prompt);
   } },
+  rotateObject: { enabled: () => canRotateLayer(D()?.active), run: () => rotateObjectCmd() },
   freeTransform: { enabled: hasLayer, run: () => { if (app.tools.type.editing) app.tools.type.commitEdit(); startTransform(D()); } },
   transformOp: { enabled: hasLayer, run: (op) => instantTransform(D(), op) },
   transformSelection: { enabled: hasSel, run: () => startTransform(D(), { selectionOnly: true }) },
@@ -158,4 +161,50 @@ async function generativeFillCmd(prompt) {
       d.commit('Generative Fill', 'sparkle'); app.emit('show-panel', 'properties');
     });
   } catch (e) { handleGenErr(e); }
+}
+
+// Edit › Rotate Object. On a layer Rotate Object made, it reopens with the last angles (Edit Rotation)
+// and adds the new result as a variation; otherwise it adds a rotated copy above the layer and hides
+// the original.
+async function rotateObjectCmd() {
+  const d = D();
+  const L = d.active;
+  const G = L?.generative?.viewpoint?.type === 'rotate' ? L.generative : null;
+  let vp;
+  try {
+    vp = G ? G.viewpoint : prepareRotate(d, L);
+  } catch (e) {
+    toast(e.message, 'err');
+    return;
+  }
+  const o = await rotateObjectDialog({ source: vp.preview || vp.source, rotate: vp.rotate || 0, tumble: vp.tumble || 0, editing: !!G });
+  if (!o) return;
+  try {
+    await withBusy('Rotating object…', async (prog) => {
+      const r = await rotateObject(vp, { rotate: o.rotate, tumble: o.tumble, count: o.count, onProgress: prog });
+      if (G) {
+        G.variants.push(...r.variants);
+        G.index = G.variants.length - r.variants.length;
+        G.prompt = r.prompt;
+        Object.assign(vp, { rotate: o.rotate, tumble: o.tumble });
+        L.canvas = cloneCanvas(G.variants[G.index]);
+        L.touch(true);
+        d.commit('Edit Rotation', 'sparkle');
+      } else {
+        const N = new Layer('pixel', { name: L.name + ' (Rotated)' });
+        N.canvas = cloneCanvas(r.variants[0]);
+        N.x = vp.area.x;
+        N.y = vp.area.y;
+        N.generative = { prompt: r.prompt, variants: r.variants, index: 0, viewpoint: { ...vp, type: 'rotate', rotate: o.rotate, tumble: o.tumble } };
+        L.visible = false;
+        L.touch();
+        d.addLayer(N, { above: L.id });
+        d.commit('Rotate Object', 'sparkle');
+        app.emit('show-panel', 'properties');
+      }
+      if (!r.keyed) toast('The backend changed the plain background, so the result keeps it. Use Image › Remove Background to cut the object out.', '', 7000);
+    });
+  } catch (e) {
+    handleGenErr(e, 'Rotate Object');
+  }
 }
