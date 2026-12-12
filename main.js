@@ -3,6 +3,7 @@ const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, safeStorage, 
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
+const ai = require('./aibackends');
 
 const APP_ROOT = __dirname;
 const SETTINGS_FILE = () => path.join(app.getPath('userData'), 'settings.json');
@@ -163,7 +164,7 @@ ipcMain.handle('recent:add', (_e, p) => {
 });
 ipcMain.handle('recent:clear', () => { writeJSON(RECENT_FILE(), []); return []; });
 
-const SECRET_KEYS = ['stabilityKey', 'openaiKey'];
+const SECRET_KEYS = ai.SECRET_KEYS;
 function loadSettings() {
   const s = readJSON(SETTINGS_FILE(), {});
   for (const k of SECRET_KEYS) {
@@ -191,53 +192,7 @@ ipcMain.on('app:open-external', (_e, url) => { if (/^https?:/.test(url)) shell.o
 ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, electron: process.versions.electron, userData: app.getPath('userData') }));
 ipcMain.on('win:title', (_e, t) => { if (win) win.setTitle(t); });
 
-// ---------- Generative Fill providers (run in main to avoid CORS) ----------
-ipcMain.handle('ai:generate', async (_e, req) => {
-  const s = loadSettings();
-  const provider = req.provider || s.genProvider || 'none';
-  const n = Math.max(1, Math.min(4, req.count || 1));
-  const b64 = (u8) => Buffer.from(u8).toString('base64');
-  if (provider === 'a1111') {
-    const base = (s.a1111Url || 'http://127.0.0.1:7860').replace(/\/$/, '');
-    const body = {
-      init_images: [b64(req.image)], mask: b64(req.maskBW), prompt: req.prompt || '', negative_prompt: s.negativePrompt || 'blurry, low quality, watermark, text',
-      denoising_strength: req.prompt ? 1.0 : 0.9, inpainting_fill: req.prompt ? 1 : 1, inpaint_full_res: false, mask_blur: 4,
-      batch_size: n, n_iter: 1, steps: s.a1111Steps || 28, cfg_scale: 6, width: req.width, height: req.height, sampler_name: s.a1111Sampler || undefined,
-    };
-    const r = await fetch(base + '/sdapi/v1/img2img', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!r.ok) throw new Error('Stable Diffusion server error ' + r.status + ': ' + (await r.text()).slice(0, 300));
-    const j = await r.json();
-    return (j.images || []).slice(0, n).map(im => new Uint8Array(Buffer.from(im.split(',').pop(), 'base64')));
-  }
-  if (provider === 'stability') {
-    if (!s.stabilityKey) throw new Error('Add your Stability AI API key in Edit › Preferences › Generative AI.');
-    const outs = [];
-    for (let i = 0; i < n; i++) {
-      const fd = new FormData();
-      fd.append('image', new Blob([req.image], { type: 'image/png' }), 'image.png');
-      fd.append('mask', new Blob([req.maskBW], { type: 'image/png' }), 'mask.png');
-      fd.append('prompt', req.prompt || 'seamless natural background, matching surroundings');
-      fd.append('output_format', 'png');
-      fd.append('seed', String(Math.floor(Math.random() * 4294967294)));
-      const r = await fetch('https://api.stability.ai/v2beta/stable-image/edit/inpaint', { method: 'POST', headers: { Authorization: 'Bearer ' + s.stabilityKey, Accept: 'image/*' }, body: fd });
-      if (!r.ok) throw new Error('Stability AI error ' + r.status + ': ' + (await r.text()).slice(0, 300));
-      outs.push(new Uint8Array(await r.arrayBuffer()));
-    }
-    return outs;
-  }
-  if (provider === 'openai') {
-    if (!s.openaiKey) throw new Error('Add your OpenAI API key in Edit › Preferences › Generative AI.');
-    const fd = new FormData();
-    fd.append('model', s.openaiModel || 'gpt-image-1');
-    fd.append('image', new Blob([req.image], { type: 'image/png' }), 'image.png');
-    fd.append('mask', new Blob([req.maskAlpha], { type: 'image/png' }), 'mask.png');
-    fd.append('prompt', req.prompt || 'Fill the masked area so it blends seamlessly with the surroundings. Remove any object there.');
-    fd.append('n', String(n));
-    fd.append('size', req.width > req.height * 1.2 ? '1536x1024' : req.height > req.width * 1.2 ? '1024x1536' : '1024x1024');
-    const r = await fetch('https://api.openai.com/v1/images/edits', { method: 'POST', headers: { Authorization: 'Bearer ' + s.openaiKey }, body: fd });
-    if (!r.ok) throw new Error('OpenAI error ' + r.status + ': ' + (await r.text()).slice(0, 300));
-    const j = await r.json();
-    return (j.data || []).map(d => new Uint8Array(Buffer.from(d.b64_json, 'base64')));
-  }
-  throw new Error('NO_PROVIDER');
-});
+// ---------- Generative backends (run in main to avoid CORS; see aibackends.js) ----------
+ipcMain.handle('ai:backends', () => ai.describeBackends(loadSettings()));
+ipcMain.handle('ai:check', (_e, op, provider, refCount) => ai.checkRequest(op, ai.providerFor(op, loadSettings(), provider), refCount || 0));
+ipcMain.handle('ai:generate', async (_e, req) => ai.runRequest(req || {}, loadSettings()));
