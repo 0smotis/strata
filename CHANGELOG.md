@@ -6,6 +6,7 @@ All notable changes to Strata. Each release lists what a user would notice; work
 
 - Development: `npm test` runs the engine tests and `npm run test:e2e` runs the Electron flows; both run on Ubuntu and Windows for every pull request (roadmap F0.2). No change to the app itself.
 - Development: the command, panel and dialog code is split into one file per menu area, panel and dialog (roadmap F0.3). No change to the app itself.
+- Timelapse: Window › Timelapse records the canvas as you edit (2K or 1080p, High, Medium or Low quality, one document or all open files), and File › Export › Export Timelapse… saves it as an MP4 with a speed setting (roadmap P1.17).
 
 ## 0.3.0 (2026-10-31)
 

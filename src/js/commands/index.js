@@ -15,6 +15,7 @@ import './artboard.js';
 import './mode.js';
 import './actions.js';
 import './timeline.js';
+import './timelapse.js';
 import './workspaces.js';
 
 export { MENUS, SHORTCUTS, allCommandEntries } from './menus.js';

@@ -8,6 +8,7 @@ import { channelsPanel } from './channels.js';
 import { pathsPanel } from './paths.js';
 import { actionsPanel } from './actions.js';
 import { historyPanel } from './history.js';
+import { timelapsePanel } from './timelapse.js';
 import { navigatorPanel } from './navigator.js';
 import { infoPanel } from './info.js';
 import { histogramPanel } from './histogram.js';
@@ -51,7 +52,7 @@ export function initPanels() {
   const root = $('#panels');
   const g1 = panelGroup([{ id: 'color', title: 'Color', mount: colorPanel }, { id: 'swatches', title: 'Swatches', mount: swatchesPanel }, { id: 'navigator', title: 'Navigator', mount: navigatorPanel }, { id: 'info', title: 'Info', mount: infoPanel }, { id: 'histogram', title: 'Histogram', mount: histogramPanel }], { height: 205 });
   const g2 = panelGroup([{ id: 'properties', title: 'Properties', mount: propertiesPanel }, { id: 'adjustments', title: 'Adjustments', mount: adjustmentsPanel }, { id: 'brush', title: 'Brush Settings', mount: brushSettingsPanel }], { height: 300 });
-  const g3 = panelGroup([{ id: 'layers', title: 'Layers', mount: layersPanel, menu: () => layerContextMenu(app.doc?.active) }, { id: 'channels', title: 'Channels', mount: channelsPanel }, { id: 'paths', title: 'Paths', mount: pathsPanel }, { id: 'history', title: 'History', mount: historyPanel }, { id: 'actions', title: 'Actions', mount: actionsPanel, menu: () => app._actionsMenu?.() }], { flex: true });
+  const g3 = panelGroup([{ id: 'layers', title: 'Layers', mount: layersPanel, menu: () => layerContextMenu(app.doc?.active) }, { id: 'channels', title: 'Channels', mount: channelsPanel }, { id: 'paths', title: 'Paths', mount: pathsPanel }, { id: 'history', title: 'History', mount: historyPanel }, { id: 'actions', title: 'Actions', mount: actionsPanel, menu: () => app._actionsMenu?.() }, { id: 'timelapse', title: 'Timelapse', mount: timelapsePanel }], { flex: true });
   root.append(g1, g2, g3);
   // cleanup previous mounts on tab switch
   app.on('show-panel', (id) => { for (const g of [g1, g2, g3]) g.show(id); });
