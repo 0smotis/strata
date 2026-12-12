@@ -27,7 +27,7 @@ Work now continues in the "Strata PS Clone" project, one thread per roadmap item
 
 **Documents and layers.** Pixel, type, shape, fill (solid and gradient), adjustment, group and Smart Object layers. Layer masks, vector masks, clipping masks, 27 blend modes, opacity and fill, locks, colour tags. Layer styles: Drop Shadow, Inner Shadow, Outer Glow, Stroke, Color Overlay, Gradient Overlay. Snapshot-based history (50 states by default, adjustable) with snapshots. Artboards.
 
-**Tools (about 50).** Move, Artboard, the four marquees, Lasso, Polygonal Lasso, Magic Wand, Quick Selection, Object Selection, Crop, Eyedropper, Brush, Pencil, Eraser, Magic Eraser, Clone Stamp, History Brush, Healing Brush, Spot Healing Brush, Remove, Red Eye, Blur, Sharpen, Smudge, Dodge, Burn, Sponge, Gradient, Paint Bucket, Horizontal Type, Pen, Freeform Pen, Add/Delete Anchor, Convert Point, Path Selection, Direct Selection, Rectangle, Ellipse, Triangle, Polygon, Line, Hand, Zoom. Free Transform, Transform Selection, Warp (15 presets plus custom grid), Puppet Warp, Perspective Warp.
+**Tools (about 57).** Move, Artboard, the four marquees, Lasso, Polygonal Lasso, Magnetic Lasso, Magic Wand, Quick Selection, Object Selection, Crop, Eyedropper, Brush, Pencil, Color Replacement, Eraser, Background Eraser, Magic Eraser, Clone Stamp, Pattern Stamp, History Brush, Art History Brush, Healing Brush, Spot Healing Brush, Patch, Content-Aware Move, Remove, Red Eye, Blur, Sharpen, Smudge, Dodge, Burn, Sponge, Gradient, Paint Bucket, Horizontal Type, Pen, Freeform Pen, Add/Delete Anchor, Convert Point, Path Selection, Direct Selection, Rectangle, Ellipse, Triangle, Polygon, Line, Hand, Zoom. Free Transform, Transform Selection, Warp (15 presets plus custom grid), Puppet Warp, Perspective Warp.
 
 **Selections.** Select and Mask, Color Range, Modify (border, smooth, expand, contract, feather), Grow, Similar, Quick Mask, path to selection and back.
 
@@ -35,7 +35,7 @@ Work now continues in the "Strata PS Clone" project, one thread per roadmap item
 
 **Filters (about 45).** Blur, Distort, Noise, Pixelate, Render, Sharpen, Stylize and Other groups with live preview, plus Liquify and Shadows/Highlights. Camera Raw Filter (Basic, Curve, Detail, Color Mixer, Color Grading, Optics, Geometry, Effects, presets, histogram, before/after). Neural Filters: Skin Smoothing, Style Transfer, Colorize (manual colour points), Harmonization, Color Transfer, Photo Restoration, Depth Blur, Super Zoom, JPEG Artifacts Removal.
 
-**Retouching.** Content-Aware Fill (PatchMatch based), healing in Content-Aware, Proximity Match and Texture modes.
+**Retouching.** Content-Aware Fill workspace (PatchMatch based, with sampling area, colour/rotation/scale/mirror adaptation and output options), Content-Aware Scale (seam carving), healing in Content-Aware, Proximity Match and Texture modes.
 
 **AI.** On device through Transformers.js and ONNX Runtime Web: Select Subject, Remove Background, Select Sky, Object Selection, Remove tool (LaMa, with Content-Aware fallback). Generative Fill and Generative Expand use the on-device fill for an empty prompt, and a user-chosen backend for prompts. Image backends: local Stable Diffusion server, Stability AI, OpenAI, Google Gemini. Text (LLM) backends: OpenAI, Google Gemini, Anthropic Claude, or a local server such as Ollama. Each backend declares what it can do (fill, edit by instruction, image to image, reference images, upscale, text); keys are stored encrypted.
 
@@ -59,7 +59,7 @@ Carried over from the original thread:
 Found while mapping the code for this document:
 
 5. **Layer styles.** Bevel & Emboss, Inner Glow, Satin and Pattern Overlay are missing.
-6. **Tools.** No Magnetic Lasso, Patch, Content-Aware Move, Mixer Brush, Color Replacement, Pattern Stamp, Background Eraser, Art History Brush, Vertical Type, Curvature Pen, Custom Shape, Slice, Frame, Rotate View, Ruler, Note or Count tools.
+6. **Tools.** Magnetic Lasso, Patch, Content-Aware Move, Color Replacement, Pattern Stamp, Background Eraser and Art History Brush were added by P1.2. Still missing: Mixer Brush, Vertical Type, Curvature Pen, Custom Shape, Slice, Frame, Rotate View, Ruler, Note or Count tools.
 7. **Filters.** No Filter Gallery, Blur Gallery, Lens Blur, Lens Correction, Adaptive Wide Angle or Vanishing Point.
 8. **Type.** Single horizontal type tool only. No paragraph panel, text on a path or warp text.
 9. **Test harness.** Fixed by F0.2: `npm test`, `npm run test:e2e` and a CI workflow on pull requests (Ubuntu and Windows).

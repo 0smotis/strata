@@ -49,7 +49,7 @@ module.exports = async (win, OUT, errs) => {
   // expand selection a bit then content aware fill
   await ev(async () => { const { growSel } = await import('./js/doc/selection.js'); app.doc.setSelection(growSel(app.doc, 6)); });
   const t0 = Date.now();
-  await ev(() => app.commands.contentAwareFill.run());
+  await ev(() => app.commands.contentAwareFill.run({}));
   log('content-aware ms', Date.now() - t0);
   await ev(() => app.commands.deselect.run());
   await win.waitForTimeout(300); await shot('16-content-aware');

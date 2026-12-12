@@ -4,6 +4,7 @@ import { ctx2d, createCanvas, clamp, cloneCanvas } from '../util.js';
 import { registerTool, opt } from './base.js';
 import { rectSel, ellipseSel, polySel, combineSel, magicWand, selFromMask, selToMask, featherCanvas } from '../doc/selection.js';
 import { toast, withBusy } from '../ui/common.js';
+import { edgeMap, snapToEdge, tracePath, pathLength } from '../engine/livewire.js';
 
 const selDefaults = { mode: 'new', feather: 0, antiAlias: true, style: 'normal', ratioW: 1, ratioH: 1, fixedW: 64, fixedH: 64 };
 
@@ -168,6 +169,122 @@ function snap45(a, p) {
   const dx = p.x - a.x, dy = p.y - a.y, ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4, len = Math.hypot(dx, dy);
   return { x: a.x + Math.cos(ang) * len, y: a.y + Math.sin(ang) * len };
 }
+
+// ---------- Magnetic Lasso ----------
+// Click to set the first fastening point, then move along an edge: the border snaps to the
+// strongest edge within Width and fastening points are added automatically (Frequency).
+// Click to add a point, Backspace removes the last one, Enter or double-click closes the border,
+// clicking the start point closes it, Esc cancels. Alt-click adds a straight segment.
+function cropImage(img, x0, y0, w, h) {
+  const out = new Uint8ClampedArray(w * h * 4), W = img.width;
+  for (let y = 0; y < h; y++) out.set(img.data.subarray(((y + y0) * W + x0) * 4, ((y + y0) * W + x0 + w) * 4), y * w * 4);
+  return { data: out, width: w, height: h };
+}
+registerTool({
+  id: 'magLasso', label: 'Magnetic Lasso Tool', icon: 'magLasso', key: 'L', group: 'lasso', cursor: 'crosshair',
+  defaults: { mode: 'new', feather: 0, antiAlias: true, width: 10, contrast: 10, frequency: 57 },
+  start(i) {
+    const doc = app.doc;
+    this.mode = modeFor(i, 'magLasso');
+    this.src = sampleImage(doc, true).img;
+    this.pts = [{ x: Math.round(i.x), y: Math.round(i.y) }];
+    this.anchors = [0];
+    this.live = [];
+  },
+  // edge map of a window of the sampled image, in window coordinates
+  window(x0, y0, x1, y1) {
+    const W = this.src.width, H = this.src.height;
+    const ax = clamp(Math.floor(Math.min(x0, x1)), 0, W - 1), ay = clamp(Math.floor(Math.min(y0, y1)), 0, H - 1);
+    const bx = clamp(Math.ceil(Math.max(x0, x1)), 0, W - 1), by = clamp(Math.ceil(Math.max(y0, y1)), 0, H - 1);
+    const w = bx - ax + 1, h = by - ay + 1;
+    return { ox: ax, oy: ay, map: edgeMap(cropImage(this.src, ax, ay, w, h), { contrast: opt('magLasso').contrast / 100 }) };
+  },
+  snap(x, y) {
+    const r = opt('magLasso').width;
+    const win = this.window(x - r, y - r, x + r, y + r);
+    const s = snapToEdge(win.map, x - win.ox, y - win.oy, r);
+    return { x: s.x + win.ox, y: s.y + win.oy };
+  },
+  trace(a, b) {
+    const m = opt('magLasso').width + 6;
+    if (Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) > 600) return [b];
+    const win = this.window(a.x - m, a.y - m, b.x + m, b.y + m);
+    const p = tracePath(win.map, { x: a.x - win.ox, y: a.y - win.oy }, { x: b.x - win.ox, y: b.y - win.oy }, { margin: m });
+    return p.slice(1).map(q => ({ x: q.x + win.ox, y: q.y + win.oy }));
+  },
+  fasten(path) {
+    for (const p of path) this.pts.push(p);
+    this.anchors.push(this.pts.length - 1);
+    this.live = [];
+  },
+  update(i) {
+    if (!this.pts) return;
+    const o = opt('magLasso');
+    if (i.alt) { this.live = [{ x: Math.round(i.x), y: Math.round(i.y) }]; this.cur = this.live[0]; return; }
+    const last = this.pts[this.pts.length - 1];
+    const tgt = this.snap(i.x, i.y);
+    let live = this.trace(last, tgt);
+    // automatic fastening points
+    const L = 8 + (100 - clamp(o.frequency, 0, 100)) * 1.4;
+    let guard = 0;
+    while (pathLength([last, ...live]) > L && guard++ < 20) {
+      let acc = 0, k = 0, prev = this.pts[this.pts.length - 1];
+      for (; k < live.length; k++) { acc += Math.hypot(live[k].x - prev.x, live[k].y - prev.y); prev = live[k]; if (acc >= L * 0.7) break; }
+      this.fasten(live.slice(0, k + 1));
+      live = this.trace(this.pts[this.pts.length - 1], tgt);
+    }
+    this.live = live;
+    this.cur = tgt;
+  },
+  down(i) {
+    const doc = app.doc;
+    if (!this.pts) {
+      if (modeFor(i, 'magLasso') === 'new' && insideSel(doc, i.x, i.y) && !i.alt) { this.mover = selMover(); this.mover.start(doc, i); return; }
+      this.start(i);
+      return;
+    }
+    const f = this.pts[0];
+    if (this.pts.length > 2 && Math.hypot(i.x - f.x, i.y - f.y) * doc.view.zoom < 8) { this.update({ ...f, alt: i.alt }); this.fasten(this.live); return this.finish(false); }
+    this.update(i);
+    this.fasten(this.live.length ? this.live : [{ x: Math.round(i.x), y: Math.round(i.y) }]);
+  },
+  hover(i) { this.update(i); },
+  move(i) { if (this.mover) return this.mover.move(i); this.update(i); },
+  up(i) { if (this.mover) { this.mover.up(i); this.mover = null; } },
+  dblclick() { if (this.pts) this.finish(true); },
+  keydown(e) {
+    if (!this.pts) return false;
+    if (e.key === 'Enter') { this.finish(true); return true; }
+    if (e.key === 'Escape') { this.cancel(); return true; }
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      if (this.anchors.length <= 1) { this.cancel(); return true; }
+      this.anchors.pop();
+      this.pts.length = this.anchors[this.anchors.length - 1] + 1;
+      this.live = [];
+      return true;
+    }
+    return false;
+  },
+  cancel() { this.pts = null; this.live = []; this.src = null; },
+  // close the border with a magnetic segment back to the start (or a straight one)
+  finish(traceBack) {
+    const doc = app.doc;
+    if (!this.pts) return;
+    if (traceBack && this.pts.length > 1) { const back = this.trace(this.pts[this.pts.length - 1], this.pts[0]); for (const p of back) this.pts.push(p); }
+    const pts = this.pts;
+    this.cancel();
+    if (pts.length < 3) return;
+    const o = opt('magLasso');
+    apply(doc, polySel(doc, pts, o.feather, o.antiAlias), this.mode, 'Magnetic Lasso');
+  },
+  deactivate() { this.cancel(); },
+  overlay(g, v) {
+    if (!this.pts) return;
+    drawPoly(g, v, [...this.pts, ...this.live], true);
+    g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 1;
+    for (const k of this.anchors) { const s = v.toScreen(this.pts[k].x, this.pts[k].y); g.fillRect(Math.round(s.x) - 2, Math.round(s.y) - 2, 5, 5); g.strokeRect(Math.round(s.x) - 2.5, Math.round(s.y) - 2.5, 6, 6); }
+  },
+});
 
 // ---------- Magic wand ----------
 export function sampleImage(doc, sampleAll) {

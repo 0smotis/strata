@@ -7,9 +7,9 @@ import { tools } from '../tools/base.js';
 import { refreshCursor, requestDraw } from '../view/viewport.js';
 
 export const TOOL_GROUPS = [
-  ['move', 'artboardTool'], ['marqueeRect', 'marqueeEllipse', 'marqueeRow', 'marqueeCol'], ['lasso', 'polyLasso'], ['objectSelect', 'quickSelect', 'magicWand'],
+  ['move', 'artboardTool'], ['marqueeRect', 'marqueeEllipse', 'marqueeRow', 'marqueeCol'], ['lasso', 'polyLasso', 'magLasso'], ['objectSelect', 'quickSelect', 'magicWand'],
   ['crop'], ['eyedropper'], '-',
-  ['spotHeal', 'removeTool', 'heal', 'redEye'], ['brush', 'pencil'], ['clone'], ['historyBrush'], ['eraser', 'magicEraser'], ['gradient', 'bucket'],
+  ['spotHeal', 'removeTool', 'heal', 'patchTool', 'contentAwareMove', 'redEye'], ['brush', 'pencil', 'colorReplace'], ['clone', 'patternStamp'], ['historyBrush', 'artHistoryBrush'], ['eraser', 'bgEraser', 'magicEraser'], ['gradient', 'bucket'],
   ['blurTool', 'sharpenTool', 'smudge'], ['dodge', 'burn', 'sponge'], '-',
   ['pen', 'freeformPen', 'addAnchor', 'deleteAnchor', 'convertPoint'], ['type'], ['pathSelect', 'directSelect'], ['rectShape', 'ellipseShape', 'triangleShape', 'polygonShape', 'starShape', 'lineShape'], '-',
   ['hand'], ['zoom'],
