@@ -71,3 +71,70 @@ defineCommands({
   } },
   rasterizeSmart: { enabled: () => D()?.active?.kind === 'smart', run: () => cmd('rasterize') },
 });
+
+// ================= Rename Smart Object (P1.18) =================
+// A Smart Object's layer name and the name of its embedded contents (shown on the contents tab
+// and used as the .psb name when saving) are kept together: renaming either renames both.
+function smartTarget(id) {
+  const d = D();
+  if (!d) return null;
+  if (id) {
+    const L = d.find(id);
+    return L?.kind === 'smart' ? { doc: d, layer: L } : null;
+  }
+  if (d.active?.kind === 'smart') return { doc: d, layer: d.active };
+  // the active document is the contents tab of a Smart Object
+  const link = d.parentLink;
+  const parent = link && app.docs.includes(link.doc) ? link.doc : null;
+  const L = parent?.find(link.layerId);
+  return L?.kind === 'smart' && L.smart.doc === d ? { doc: parent, layer: L } : null;
+}
+
+export function renameSmartObject(d, L, name) {
+  name = String(name || '').trim().replace(/\.(psb|psd)$/i, '');
+  if (!name || (name === L.name && name === L.smart.name)) return false;
+  L.name = name;
+  L.userNamed = true;
+  L.smart.name = name;
+  L.touch();
+  const nd = L.smart.doc;
+  if (nd) {
+    nd.name = name + '.psb';
+    app.emit('doc-meta');
+  }
+  watchSmartNames(d);
+  d.commit('Rename Layer', 'layers');
+  return true;
+}
+
+// After undo or redo in the parent document, an open contents tab follows the restored name.
+function watchSmartNames(d) {
+  if (d._smartNameSync) return;
+  d._smartNameSync = true;
+  d.on('history', () => {
+    let changed = false;
+    for (const l of d.all()) {
+      const nd = l.kind === 'smart' ? l.smart?.doc : null;
+      if (!nd || !l.smart.name || !app.docs.includes(nd)) continue;
+      const n = l.smart.name + '.psb';
+      if (nd.name !== n) {
+        nd.name = n;
+        changed = true;
+      }
+    }
+    if (changed) app.emit('doc-meta');
+  });
+}
+
+defineCommands({
+  renameSmartObject: { enabled: () => !!D(), run: async (id, name) => {
+    const t = smartTarget(typeof id === 'string' ? id : null);
+    if (!t) return false;
+    if (name == null) {
+      const { promptBox } = await import('../ui/common.js');
+      name = await promptBox('Name:', t.layer.smart.name || t.layer.name, 'Rename Smart Object');
+      if (name == null) return false;
+    }
+    return renameSmartObject(t.doc, t.layer, name);
+  } },
+});

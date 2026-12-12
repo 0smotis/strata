@@ -74,14 +74,14 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `file.js` | File menu: new, open, close, save, revert, export, Place Embedded, exit. |
 | `edit.js` | Edit menu: undo/redo, clipboard, Clear, Fill, Stroke, Content-Aware Fill, Generative Fill and Expand, transforms, Preferences, Keyboard Shortcuts. |
 | `image.js` | Image menu: adjustments, auto corrections, Image Size, Canvas Size, rotation, Crop, Trim, Duplicate, Remove Background. |
-| `layer.js` | Layer menu: new, duplicate, delete, fill and adjustment layers, masks, vector masks, clipping, groups, arrange, align, rasterize, merge, layer styles. |
+| `layer.js` | Layer menu: new, duplicate, delete, fill and adjustment layers, masks, vector masks, clipping, groups, arrange, align, rasterize, merge, layer styles. Layer Cleanup (`layerCleanup` opens the dialog, `layerCleanupRun(opts)` does the work through `cleanupLayers`). |
 | `select.js` | Select menu: All, Deselect, Inverse, Color Range, Subject, Sky, Select and Mask, Modify, Grow, Similar, Quick Mask. |
 | `filter.js` | Filter menu: run a filter, Last Filter, Liquify. |
 | `view.js` | View menu: zoom, channel view, Proof Colors, Gamut Warning, extras, rulers, grid, guides. |
 | `window.js` | Window and Help: panels, tool and colour commands, history snapshots, About. |
 | `menus.js` | `MENUS` (menu bar tree), `SHORTCUTS`, the Keyboard Shortcuts help list and `allCommandEntries` for command search. Data only. |
 | `paths.js` | Fill and stroke path, path to selection, selection to path, path records. |
-| `smart.js` | Smart Objects: convert, edit contents, replace and export contents, Smart Filter blending. |
+| `smart.js` | Smart Objects: convert, edit contents, replace and export contents, Smart Filter blending. `renameSmartObject` keeps the layer name and the embedded contents name (contents tab, `.psb` name in PSD) in step, from the Layers panel or the contents tab's right-click menu. |
 | `artboard.js` | Artboards and export of artboards to files. |
 | `mode.js` | Image modes (Grayscale, Indexed, Bitmap, CMYK proof, Lab), Proof Colors and Gamut Warning post-processing (`postProcessComposite`). |
 | `actions.js` | Actions: recordable command list, recording wrapper, default action set, playback, batch. Imports the modules above so it wraps their commands after they exist. |
@@ -110,6 +110,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `raw.js` | Camera Raw pipeline: white balance, tone, curve, detail, colour mixer, grading, optics, geometry, effects, presets, auto. |
 | `raw.worker.js` | Worker holding full, preview and draft images for the Camera Raw dialog. |
 | `warp.js` | Triangle rasteriser, puppet mesh and ARAP solver, homographies for Perspective Warp, Bézier warp nets and presets. |
+| `layerinfo.js` | Layer Cleanup and layer sizes: empty-image test, pixel analysis (coverage, fill ratio, colour spread, average colour), colour names, name suggestions for every layer kind, default-name test, unique numbering, byte counts and `formatBytes`. |
 
 ### `src/js/tools/`
 
@@ -131,9 +132,9 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `toolbar.js` | Toolbar with tool groups and flyouts. |
 | `optionsbar.js` | Context-sensitive options bar for every tool. |
 | `panels/index.js` | Panel dock: tabbed panel groups, panel width resizing, `initPanels`. |
-| `panels/<name>.js` | One file per panel: `color`, `swatches`, `navigator`, `info`, `histogram`, `properties`, `adjustments`, `brushsettings`, `layers`, `channels`, `paths`, `history`, `actions`. Each exports a `<name>Panel(body)` mount function. `layers.js` also exports `layerContextMenu` and `adjMenuItems`; `adjustments.js` exports `ADJ_ICON`. |
+| `panels/<name>.js` | One file per panel: `color`, `swatches`, `navigator`, `info`, `histogram`, `properties`, `adjustments`, `brushsettings`, `layers`, `channels`, `paths`, `history`, `actions`. Each exports a `<name>Panel(body)` mount function. `layers.js` also exports `layerContextMenu`, `adjMenuItems` and `layerBytes` (memory held by a layer, shown when the panel option Show Layer Size is on; saved as `settings.layersShowSize`); `adjustments.js` exports `ADJ_ICON`. |
 | `adjui.js` | Editors for each adjustment (Properties panel and destructive dialogs). |
-| `dialogs/<name>.js` | One file per dialog: `newdoc`, `imagesize`, `canvassize`, `filter` (generic filter dialog with live preview), `adjustment` (destructive adjustment dialog), `colorpicker`, `layerstyle`, `liquify`, `preferences` (also `updateStatusText`), `export`, `shortcuts`. |
+| `dialogs/<name>.js` | One file per dialog: `newdoc`, `imagesize`, `canvassize`, `filter` (generic filter dialog with live preview), `adjustment` (destructive adjustment dialog), `colorpicker`, `layerstyle`, `liquify`, `preferences` (also `updateStatusText`), `export`, `shortcuts`, `layercleanup`. |
 | `cameraraw.js` | Camera Raw workspace. |
 | `warps.js` | Puppet Warp, Perspective Warp and Warp on-canvas workspaces. |
 | `neural.js` | Neural Filters workspace. |
@@ -151,11 +152,11 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | Path | Role |
 | --- | --- |
 | `test/run-engine.mjs` | `npm test`. Runs every `test/engine/*.test.mjs` in its own Node process and fails if any file fails. Arguments filter by file name. |
-| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`. Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
+| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `layerinfo`, `neural`, `raw`, `warp`. Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
 | `test/e2e/run.cjs` | `npm run test:e2e`. Runs each flow in `FLOWS` through `smoke.cjs`, one fresh app per flow, and fails if any flow fails. Arguments filter by flow name. On Linux without a display it re-runs itself under `xvfb-run -a`. |
 | `test/e2e/smoke.cjs` | Playwright launcher for Electron. Starts the app from source with a temporary `--user-data-dir`, blocks model hosts unless `STRATA_E2E_NETWORK=1`, runs one flow file, and exits non-zero on a thrown error, a failed check, an uncaught page error, or a console error other than expected offline noise. |
 | `test/e2e/lib.cjs` | Shared settings (`OUT`, `NETWORK`, `FIXTURES`, the offline-noise pattern) and `checker(errs, tag)`, the assertion helper flows use. |
-| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
+| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `layercleanup.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
 | `test/e2e/pk.cjs` | Start check for a packaged build. Run by hand: `node test/e2e/pk.cjs [path-to-exe]`. Not part of `test:e2e`. |
 | `test/fixtures/images/` | Public-domain and CC0 sample photos from scikit-image used by the Neural Filters flow. Licences in its README. |
 | `.github/workflows/ci.yml` | Runs `npm test` and `npm run test:e2e` on Ubuntu (under xvfb) and Windows for every pull request into `main` and every push to `main`. Uploads screenshots when a run fails. |
