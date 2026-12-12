@@ -3,7 +3,7 @@ import { app, cmd } from '../state.js';
 import { el, $, createCanvas, ctx2d, debounce } from '../util.js';
 import { ICONS } from '../icons.js';
 import { selectEl, showMenu } from './common.js';
-import { selectFrame, applyFrame } from '../commands2.js';
+import { selectFrame, applyFrame } from '../commands/timeline.js';
 
 const DELAYS = [[0, 'No delay'], [0.1, '0.1 sec'], [0.2, '0.2'], [0.5, '0.5'], [1, '1.0'], [2, '2.0'], [5, '5.0'], [10, '10.0']];
 let thumbs = new Map();

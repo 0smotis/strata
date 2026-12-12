@@ -6,7 +6,7 @@ module.exports = async (win, OUT, errs) => {
   // make a photo-like doc programmatically
   await ev(async () => {
     const { newDocument } = await import('./js/doc/document.js');
-    const { addDoc } = await import('./js/commands.js');
+    const { addDoc } = await import('./js/commands/index.js');
     const d = newDocument({ width: 1200, height: 800, name: 'test.psd' });
     const c = d.layers[0].canvas, g = c.getContext('2d');
     const gr = g.createLinearGradient(0, 0, 0, 800); gr.addColorStop(0, '#5aa0e8'); gr.addColorStop(0.55, '#cfe6ff'); gr.addColorStop(0.56, '#4f8a3a'); gr.addColorStop(1, '#2e5a22'); g.fillStyle = gr; g.fillRect(0, 0, 1200, 800);
