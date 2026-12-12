@@ -33,6 +33,7 @@
       "main.js",
       "preload.js",
       "updater.js",
+      "aibackends.js",
       "src/**/*",
       "build/icon.png",
       "!**/*.map"
