@@ -3,7 +3,7 @@ import { createCanvas, ctx2d, cloneCanvas, uid, Emitter, alphaBounds, hexToRgb, 
 import { nativeOp, blendPixels } from './blend.js';
 import { applyAdjustment, defaultParams } from '../engine/adjust.js';
 import { renderGradient, resolveStops } from './gradient.js';
-import { buildPath2D, pathBounds } from './paths.js';
+import { renderShapeCanvas, fillRegion } from './shapes.js';
 export const smartFilterHooks = { run: null };
 export const renderPost = { fn: null };
 
@@ -110,39 +110,9 @@ function renderText(L) {
   });
   L.canvas = c; L.x = b.x; L.y = b.y;
 }
-export function shapePath(g, s) {
-  g.beginPath();
-  const { w, h } = s;
-  if (s.shape === 'ellipse') g.ellipse(w / 2, h / 2, Math.abs(w / 2), Math.abs(h / 2), 0, 0, Math.PI * 2);
-  else if (s.shape === 'line') { g.moveTo(0, 0); g.lineTo(w, h); }
-  else if (s.shape === 'polygon' || s.shape === 'star') {
-    const n = Math.max(3, s.sides || 5), cx = w / 2, cy = h / 2, rx = w / 2, ry = h / 2;
-    const star = s.shape === 'star', k = star ? n * 2 : n;
-    for (let i = 0; i < k; i++) {
-      const a = -Math.PI / 2 + i * 2 * Math.PI / k, f = star && i % 2 ? (s.inner ?? 0.5) : 1;
-      const x = cx + Math.cos(a) * rx * f, y = cy + Math.sin(a) * ry * f;
-      i ? g.lineTo(x, y) : g.moveTo(x, y);
-    }
-    g.closePath();
-  } else if (s.radius > 0 && g.roundRect) g.roundRect(Math.min(0, w), Math.min(0, h), Math.abs(w), Math.abs(h), Math.min(s.radius, Math.abs(w) / 2, Math.abs(h) / 2));
-  else g.rect(Math.min(0, w), Math.min(0, h), Math.abs(w), Math.abs(h));
-}
 function renderShape(L) {
-  const s = L.data, sw = s.stroke ? (s.strokeWidth || 1) : 0, pad = sw + 2;
-  const isPath = s.shape === 'path';
-  const lb = isPath ? (pathBounds(s.subpaths) || { x: 0, y: 0, w: 1, h: 1 }) : { x: Math.min(0, s.w), y: Math.min(0, s.h), w: Math.abs(s.w), h: Math.abs(s.h) };
-  const b = txBounds(L.tx, lb.x - pad, lb.y - pad, lb.x + lb.w + pad, lb.y + lb.h + pad);
-  const c = createCanvas(Math.min(30000, b.x2 - b.x + 1), Math.min(30000, b.y2 - b.y + 1)), g = ctx2d(c);
-  g.setTransform(L.tx[0], L.tx[1], L.tx[2], L.tx[3], L.tx[4] - b.x, L.tx[5] - b.y);
-  const P = isPath ? buildPath2D(s.subpaths) : (shapePath(g, s), null);
-  const openOnly = isPath && s.subpaths.every(sp => !sp.closed);
-  if (s.fill && s.shape !== 'line' && !openOnly) { g.fillStyle = s.fill; P ? g.fill(P, s.fillRule || 'nonzero') : g.fill(); }
-  if (s.stroke || s.shape === 'line' || (openOnly && !s.stroke)) {
-    g.strokeStyle = s.stroke || s.fill || '#000'; g.lineWidth = Math.max(1, sw || s.lineWeight || 2); g.lineJoin = s.lineJoin || 'round'; g.lineCap = s.shape === 'line' ? 'round' : (s.lineCap || 'butt');
-    if (s.dash) g.setLineDash([g.lineWidth * 2, g.lineWidth * 2]);
-    P ? g.stroke(P) : g.stroke();
-  }
-  L.canvas = c; L.x = b.x; L.y = b.y;
+  const r = renderShapeCanvas(L.data, L.tx);
+  L.canvas = r.canvas; L.x = r.x; L.y = r.y;
 }
 function renderSmart(L, doc) {
   const sm = L.smart, src = sm.cache;
@@ -293,7 +263,7 @@ export class Document extends Emitter {
 
   vmaskAlpha(L, w, h) {
     const c = tmp(w, h), g = ctx2d(c);
-    g.fillStyle = '#fff'; g.fill(buildPath2D(L.vmask.subpaths), 'nonzero');
+    fillRegion(g, L.vmask.subpaths, '#fff');
     return c;
   }
   layerContent(L) {

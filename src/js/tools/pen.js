@@ -1,10 +1,12 @@
-// Pen tools: Pen, Freeform Pen, Curvature-lite, Add/Delete Anchor, Convert Point, Path Selection, Direct Selection
+// Pen tools: Pen, Freeform Pen, Curvature Pen, Add/Delete Anchor, Convert Point, Path Selection, Direct Selection
 import { app, cmd } from '../state.js';
 import { registerTool, opt } from './base.js';
 import { Layer, invTx, applyTx } from '../doc/document.js';
 import { clonePaths, anchor, hitAnchor, hitHandle, hitSegment, splitSegment, insidePath, fitCurve, shapeToSubpaths, newPathRecord, buildPath2D, segCount, segment, bez } from '../doc/paths.js';
 import { requestDraw } from '../view/viewport.js';
 import { toast } from '../ui/common.js';
+import { toPathData } from '../doc/shapes.js';
+import { reconcileLive, appendComponent, curvatureSubpath } from '../engine/vector.js';
 
 // ---------- path targets ----------
 const mapPaths = (sp, m) => { const out = clonePaths(sp); for (const s of out) for (const p of s.pts) for (const q of [p, p.in, p.out]) if (q) { const a = applyTx(m, q.x, q.y); q.x = a.x; q.y = a.y; } return out; };
@@ -15,7 +17,7 @@ export function pathTarget(doc, { create = false } = {}) {
     return {
       kind: 'shape', layer: L,
       get() { const d = L.data; const sp = d.shape === 'path' ? d.subpaths : shapeToSubpaths(d); return mapPaths(sp, L.tx); },
-      set(sp) { const d = L.data; if (d.shape !== 'path') { d.shape = 'path'; } d.subpaths = mapPaths(sp, invTx(L.tx)); L.touch(); doc.invalidate(); },
+      set(sp) { const d = L.data; toPathData(d); d.subpaths = reconcileLive(mapPaths(sp, invTx(L.tx))); L.touch(); doc.invalidate(); },
       name: 'Edit Shape',
     };
   }
@@ -27,6 +29,25 @@ export function pathTarget(doc, { create = false } = {}) {
   }
   if (!rec) return null;
   return { kind: 'path', rec, get: () => clonePaths(rec.subpaths), set(sp) { rec.subpaths = clonePaths(sp); doc.emit('paths'); requestDraw(); }, name: 'Edit Path' };
+}
+
+// Where a new pen subpath goes, and with which path operation. New Layer starts a shape layer (or continues the
+// one this tool is drawing); another operation adds a component to the active shape layer or the work path.
+function newSubpathTarget(tool, doc, o) {
+  const pathOp = o.pathOp || 'new';
+  if (o.mode === 'shape') {
+    const L = doc.active;
+    if (pathOp !== 'new' && L && L.kind === 'shape') { tool.continueLayer = L.id; return { t: pathTarget(doc), op: pathOp }; }
+    if (!(L && L.kind === 'shape' && L.data.shape === 'path' && tool.continueLayer === L.id)) { const nl = app.tools.pen.startShapeLayer(doc, o); tool.continueLayer = nl.id; }
+    return { t: pathTarget(doc), op: null };
+  }
+  app.pathEditLayer = false;
+  const tt = pathTarget(doc, { create: true });
+  app.pathEditLayer = true;
+  const rec = tt.rec;
+  const op = pathOp === 'new' ? 'combine' : pathOp;
+  // plain combine on a path without operations keeps the old single-component behaviour
+  return { t: { ...tt, get: () => clonePaths(rec.subpaths) }, op: op === 'combine' && !rec.subpaths.some(s => s.op) ? null : op };
 }
 
 // ---------- drawing helpers ----------
@@ -55,12 +76,11 @@ function commitTarget(t, name) { app.doc.commit(name || t.name, 'pen'); }
 // ---------- Pen ----------
 registerTool({
   id: 'pen', label: 'Pen Tool', icon: 'pen', key: 'P', group: 'pen', cursor: 'crosshair',
-  defaults: { mode: 'shape', autoAddDelete: true, rubberBand: true, fill: null, stroke: null, strokeWidth: 3 },
+  defaults: { mode: 'shape', pathOp: 'new', autoAddDelete: true, rubberBand: true, fill: null, noFill: false, stroke: null, strokeWidth: 3, strokeAlign: 'inside', lineCap: 'butt', lineJoin: 'miter', dashes: null },
   activate() { this.drawing = null; },
   deactivate() { this.finish(); },
-  startShapeLayer(doc) {
-    const o = opt('pen');
-    const L = new Layer('shape', { name: doc.nextName('Shape'), tx: [1, 0, 0, 1, 0, 0], data: { shape: 'path', subpaths: [], fill: o.fill || app.fg, stroke: o.stroke, strokeWidth: o.strokeWidth } });
+  startShapeLayer(doc, o = opt('pen')) {
+    const L = new Layer('shape', { name: doc.nextName('Shape'), tx: [1, 0, 0, 1, 0, 0], data: { shape: 'path', subpaths: [], fill: o.noFill ? null : (o.fill || app.fg), stroke: o.stroke, strokeWidth: o.strokeWidth, strokeAlign: o.strokeAlign || 'inside', lineCap: o.lineCap || 'butt', lineJoin: o.lineJoin || 'miter', dashes: o.dashes || null } });
     doc.addLayer(L);
     return L;
   },
@@ -90,18 +110,10 @@ registerTool({
       if (hs) { splitSegment(sp[hs.si], hs.i, hs.t); existing.set(sp); commitTarget(existing, 'Add Anchor Point'); return; }
     }
     // start a new subpath
-    let t;
-    if (o.mode === 'shape') {
-      const L = doc.active;
-      if (!(L && L.kind === 'shape' && L.data.shape === 'path' && this.continueLayer === L.id)) { const nl = this.startShapeLayer(doc); this.continueLayer = nl.id; }
-      t = pathTarget(doc);
-    } else {
-      app.pathEditLayer = false;
-      t = pathTarget(doc, { create: true });
-      app.pathEditLayer = true;
-      const rec = t.rec; const tt = t; t = { ...tt, get: () => clonePaths(rec.subpaths) };
-    }
-    const sp = t.get(); sp.push({ closed: false, pts: [anchor(p.x, p.y)] });
+    const { t, op } = newSubpathTarget(this, doc, o);
+    const sp = t.get();
+    const sub = { closed: false, pts: [anchor(p.x, p.y)] };
+    if (op) appendComponent(sp, [sub], op); else sp.push(sub);
     t.set(sp);
     this.drawing = { t, si: sp.length - 1 };
     this.drag = { si: sp.length - 1, i: 0, start: p };
@@ -161,7 +173,7 @@ function convertAnchor(t, ha) {
 // ---------- Freeform Pen ----------
 registerTool({
   id: 'freeformPen', label: 'Freeform Pen Tool', icon: 'penFree', key: 'P', group: 'pen', cursor: 'crosshair',
-  defaults: { mode: 'shape', fit: 2 },
+  defaults: { mode: 'shape', pathOp: 'new', fit: 2 },
   down(i) { this.pts = [{ x: i.x, y: i.y }]; },
   move(i) { if (this.pts) { const l = this.pts[this.pts.length - 1]; if (Math.hypot(i.x - l.x, i.y - l.y) * app.doc.view.zoom > 2) this.pts.push({ x: i.x, y: i.y }); } },
   up() {
@@ -170,16 +182,145 @@ registerTool({
     const first = pts[0], last = pts[pts.length - 1];
     const closed = Math.hypot(first.x - last.x, first.y - last.y) * doc.view.zoom < 10;
     const sub = fitCurve(pts, Math.max(0.5, o.fit) / Math.min(1, doc.view.zoom), closed);
-    let t;
-    if (o.mode === 'shape') { const pen = app.tools.pen; pen.startShapeLayer(doc); t = pathTarget(doc); }
-    else { app.pathEditLayer = false; t = pathTarget(doc, { create: true }); app.pathEditLayer = true; }
-    const sp = t.get(); sp.push(sub); t.set(sp);
+    this.continueLayer = null;
+    const { t, op } = newSubpathTarget(this, doc, { ...opt('pen'), ...o });
+    const sp = t.get();
+    if (op) appendComponent(sp, [sub], op); else sp.push(sub);
+    t.set(sp);
+    this.continueLayer = null;
     commitTarget(t, 'Freeform Pen');
   },
   overlay(g, v) {
     if (this.pts) { g.strokeStyle = '#2b7bff'; g.lineWidth = 1; g.beginPath(); this.pts.forEach((p, k) => { const s = v.toScreen(p.x, p.y); k ? g.lineTo(s.x, s.y) : g.moveTo(s.x, s.y); }); g.stroke(); }
     const t = pathTarget(app.doc); if (t) drawPathOverlay(g, v, t.get(), null, { anchors: false });
   },
+});
+
+// ---------- Curvature Pen ----------
+// Click to place points; the path bends smoothly through them. Double-click places (or toggles) a corner point.
+// Drag a point to move it, click a segment to add a point, Delete removes the selected point, Esc or Enter ends the
+// path, clicking the first point closes it. Paths drawn with it remember their corner points (`curv` subpaths), so
+// they stay editable with this tool afterwards.
+const curvPts = (s) => s.pts.map(p => ({ x: p.x, y: p.y, corner: p.corner != null ? !!p.corner : !p.smooth }));
+function curvRebuild(s, pts) {
+  const n = curvatureSubpath(pts, s.closed);
+  const out = { ...s, pts: n.pts, curv: true };
+  delete out.live;
+  return out;
+}
+registerTool({
+  id: 'curvaturePen', label: 'Curvature Pen Tool', icon: 'curvaturePen', key: 'P', group: 'pen', cursor: 'crosshair',
+  defaults: { mode: 'shape', pathOp: 'new' },
+  activate() { this.drawing = null; this.selPt = null; },
+  deactivate() { this.finish(); },
+  target() { return this.drawing ? this.drawing.t : pathTarget(app.doc); },
+  down(i) {
+    const doc = app.doc, now = performance.now();
+    const p = { x: i.x, y: i.y };
+    const t = this.target();
+    if (t) {
+      const sp = t.get();
+      const ha = hitAnchor(sp, i.x, i.y, tolPx(5));
+      if (ha && sp[ha.si].curv) {
+        const s = sp[ha.si];
+        // clicking the first point of the path being drawn closes it
+        if (this.drawing && ha.si === this.drawing.si && ha.i === 0 && s.pts.length > 2 && !s.closed) {
+          sp[ha.si] = curvRebuild({ ...s, closed: true }, curvPts(s)); t.set(sp);
+          this.finish('Curvature Pen'); return;
+        }
+        this.selPt = { si: ha.si, i: ha.i };
+        this.drag = { t, si: ha.si, i: ha.i, moved: false };
+        return;
+      }
+      const hs = hitSegment(sp, i.x, i.y, tolPx(4));
+      if (hs && sp[hs.si].curv) {
+        const s = sp[hs.si], pts = curvPts(s);
+        pts.splice(hs.i + 1, 0, { x: p.x, y: p.y, corner: false });
+        sp[hs.si] = curvRebuild(s, pts); t.set(sp);
+        this.selPt = { si: hs.si, i: hs.i + 1 };
+        this.drag = { t, si: hs.si, i: hs.i + 1, moved: true, added: true };
+        return;
+      }
+    }
+    if (this.drawing) {
+      const dt = this.drawing.t, sp = dt.get(), s = sp[this.drawing.si], pts = curvPts(s);
+      pts.push({ x: p.x, y: p.y, corner: false });
+      sp[this.drawing.si] = curvRebuild(s, pts); dt.set(sp);
+      this.selPt = { si: this.drawing.si, i: pts.length - 1 };
+      this.drag = { t: dt, si: this.drawing.si, i: pts.length - 1, moved: false };
+      this.lastClick = { t: now, x: p.x, y: p.y };
+      return;
+    }
+    // start a new path
+    const o = opt('curvaturePen');
+    const { t: nt, op } = newSubpathTarget(this, doc, { ...opt('pen'), ...o });
+    const sp = nt.get();
+    const sub = { closed: false, curv: true, pts: [{ ...anchor(p.x, p.y), corner: false }] };
+    if (op) appendComponent(sp, [sub], op); else sp.push(sub);
+    nt.set(sp);
+    this.drawing = { t: nt, si: sp.length - 1 };
+    this.selPt = { si: sp.length - 1, i: 0 };
+    this.lastClick = { t: now, x: p.x, y: p.y };
+  },
+  move(i) {
+    const d = this.drag; if (!d) return;
+    const sp = d.t.get(), s = sp[d.si], pts = curvPts(s);
+    if (!pts[d.i]) return;
+    pts[d.i].x = i.x; pts[d.i].y = i.y; d.moved = true;
+    sp[d.si] = curvRebuild(s, pts); d.t.set(sp);
+  },
+  up() {
+    const d = this.drag; this.drag = null;
+    if (d && d.moved && !this.drawing) commitTarget(d.t, 'Curvature Pen');
+  },
+  dblclick(i) {
+    // double-click toggles the point under the cursor between smooth and corner
+    const t = this.target(); if (!t) return;
+    const sp = t.get(), ha = hitAnchor(sp, i.x, i.y, tolPx(6));
+    if (!ha || !sp[ha.si].curv) return;
+    const s = sp[ha.si], pts = curvPts(s);
+    pts[ha.i].corner = !pts[ha.i].corner;
+    sp[ha.si] = curvRebuild(s, pts); t.set(sp);
+    if (!this.drawing) commitTarget(t, 'Curvature Pen');
+  },
+  finish(name) {
+    if (!this.drawing) return;
+    const t = this.drawing.t; this.drawing = null; this.drag = null; this.continueLayer = null;
+    const sp = t.get(), last = sp[sp.length - 1];
+    if (last && last.pts.length < 2) { sp.pop(); t.set(sp); if (t.kind === 'shape' && !sp.length) { app.doc.removeLayer(t.layer.id); return; } }
+    commitTarget(t, name || 'Curvature Pen');
+  },
+  keydown(e) {
+    if (e.key === 'Enter' || e.key === 'Escape') { if (!this.drawing) return false; this.finish(); return true; }
+    if ((e.key === 'Backspace' || e.key === 'Delete') && this.selPt) {
+      const t = this.target(); if (!t) return false;
+      const sp = t.get(), s = sp[this.selPt.si]; if (!s || !s.curv) return false;
+      const pts = curvPts(s); pts.splice(this.selPt.i, 1);
+      if (!pts.length) { sp.splice(this.selPt.si, 1); if (this.drawing) this.drawing = null; }
+      else sp[this.selPt.si] = curvRebuild(s, pts);
+      this.selPt = pts.length ? { si: this.selPt.si, i: Math.max(0, this.selPt.i - 1) } : null;
+      t.set(sp);
+      if (!this.drawing) commitTarget(t, 'Delete Anchor Point');
+      return true;
+    }
+    return false;
+  },
+  hover(i) { this.hoverPt = { x: i.x, y: i.y }; requestDraw(); },
+  overlay(g, v) {
+    const t = this.target(); if (!t) return;
+    const sp = t.get();
+    const sel = new Set(this.selPt ? [this.selPt.si + ':' + this.selPt.i] : []);
+    drawPathOverlay(g, v, sp, sel, { showAllHandles: false });
+    // rubber band: preview the curve the next click would make
+    if (this.drawing && this.hoverPt && !this.drag) {
+      const s = sp[this.drawing.si]; if (!s || s.closed) return;
+      const pts = curvPts(s); pts.push({ x: this.hoverPt.x, y: this.hoverPt.y, corner: false });
+      const prev = curvatureSubpath(pts, false);
+      g.save(); g.translate(v.o.x, v.o.y); g.scale(v.z, v.z); g.lineWidth = 1 / v.z; g.strokeStyle = 'rgba(43,123,255,.7)'; g.setLineDash([4 / v.z, 3 / v.z]);
+      g.stroke(buildPath2D([prev])); g.restore();
+    }
+  },
+  cursor() { return 'crosshair'; },
 });
 
 // ---------- Add / Delete / Convert ----------
@@ -268,10 +409,12 @@ function selectionTool(id, label, icon, direct) {
         const { t, a, b } = this.marq; this.marq = null; const sp = t.get();
         const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
         sp.forEach((s, si) => s.pts.forEach((p, k) => { if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) { if (direct) this.sel.add(si + ':' + k); else s.pts.forEach((_, kk) => this.sel.add(si + ':' + kk)); } }));
+        app.emit('props-refresh');
         return;
       }
       const d = this.drag; this.drag = null;
       if (d && d.moved) commitTarget(d.t, direct ? 'Direct Selection' : 'Path Selection');
+      else app.emit('props-refresh');
     },
     keydown(e) {
       if (!this.sel || !this.sel.size) return false;

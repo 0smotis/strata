@@ -1,6 +1,6 @@
 # Strata: architecture and module map
 
-_Last updated 2026-12-12, against `main` at v0.3.0 plus F0.2 (test and CI harness), F0.3 (big files split) and P4.5 (generative backend capabilities)._
+_Last updated 2026-12-12, against `main` at v0.3.0 plus F0.2 (test and CI harness), F0.3 (big files split), P4.5 (generative backend capabilities) and P1.5 (shapes and vectors)._
 
 ## Shape of the app
 
@@ -32,7 +32,8 @@ Electron main process            Renderer (one window, ES modules, no bundler)
 | Document | `doc/document.js` | `Document` (an `Emitter`) holds the layer tree, selection, guides, history. `doc.commit(name, icon)` records an undo state. `doc.invalidate()` requests a re-render. |
 | Layer | `doc/document.js` | `Layer(kind)` where kind is `pixel`, `text`, `shape`, `fill`, `adjustment`, `group` or `smart`. Fields include `canvas`, `x`/`y`, `mask`, `vmask`, `effects`, `tx`, `smart`, `smartFilters`, `artboard`, `generative`. |
 | Selection | `doc/selection.js` | A document-sized canvas: white RGB, alpha is the selection amount. |
-| Paths | `doc/paths.js` | Subpaths of anchors with absolute in/out handles. |
+| Paths | `doc/paths.js` | Subpaths of anchors with absolute in/out handles. A subpath may also carry `op` (path operation; a subpath with an op starts a path component, one without continues the previous component, as in PSD), `rule` (fill rule of the component), `live` (live shape parameters) and `curv` (drawn with the Curvature Pen). |
+| Shape layers | `doc/shapes.js`, `engine/vector.js` | `L.data` is a single live shape (`shape: 'rect'` etc. with `w`, `h`, `radii`, `sides`, `inner`/`starRatio`, `cornerRadius`) or `shape: 'path'` with `subpaths`, plus `fill`, `stroke`, `strokeWidth`, `strokeAlign`, `lineCap`, `lineJoin`, `dashes`. Everything is in `data`, so history, the render signature, cloning and PSD need no extra fields. Fill is composited per component; strokes of compound shapes use the boolean outline from `polygon-clipping`. |
 | History | `doc/document.js` | Snapshot based. Layer bitmaps are shared between snapshots through a bitmap cache and garbage collected. |
 | Tools | `tools/base.js` | `registerTool({ id, label, icon, key, group, defaults, down, move, up, ... })`. Paint tools get a `Surface` from `resolveTarget` that handles masks, locks and selection clipping. |
 | UI widgets | `ui/common.js` | `modal`, `toast`, `withBusy`, `sliderRow`, `selectEl`, `checkEl`, `colorEl`, `numField`, `showMenu`, `confirmBox`, `promptBox`. |
@@ -49,7 +50,7 @@ Electron main process            Renderer (one window, ES modules, no bundler)
 | `preload.js` | Defines `window.host`, the only bridge from renderer to main. Generative calls: `host.generate(req)`, `host.aiBackends()`, `host.aiCheck(op, provider, refCount)`. |
 | `updater.js` | Auto-update from private GitHub Releases. Token stored with `safeStorage`, passed to `electron-updater` in memory. Checks 15 s after launch and every 6 hours. Disabled in dev and portable copies. |
 | `package.json` | Scripts and the `electron-builder` config (NSIS, file associations, GitHub publish). |
-| `scripts/vendor.cjs` | Copies `ag-psd`, Transformers.js, ONNX Runtime Web and `gifenc` into `src/vendor/`. |
+| `scripts/vendor.cjs` | Copies `ag-psd`, Transformers.js, ONNX Runtime Web and `gifenc` into `src/vendor/`, and wraps `polygon-clipping`'s UMD build as an ES module. `npm test` runs it first because `engine/vector.js` imports that module. |
 | `scripts/winexe.cjs` | Embeds icon and version info into a portable `Strata.exe` without Wine. Only for portable builds made off Windows. |
 | `.github/workflows/release.yml` | Builds and publishes the installer. See "Build and release". |
 
@@ -81,7 +82,8 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `view.js` | View menu: zoom, channel view, Proof Colors, Gamut Warning, extras, rulers, grid, guides. |
 | `window.js` | Window and Help: panels, tool and colour commands, history snapshots, About. |
 | `menus.js` | `MENUS` (menu bar tree), `SHORTCUTS`, the Keyboard Shortcuts help list and `allCommandEntries` for command search. Data only. |
-| `paths.js` | Fill and stroke path, path to selection, selection to path, path records. |
+| `paths.js` | Fill and stroke path, path to selection, selection to path, path records. Fills honour path operations. |
+| `shape.js` | Define Custom Shape, Merge Shape Components, Combine Shapes, path operation of selected components, Distribute, align and distribute path components. |
 | `smart.js` | Smart Objects: convert, edit contents, replace and export contents, Smart Filter blending. |
 | `artboard.js` | Artboards and export of artboards to files. |
 | `mode.js` | Image modes (Grayscale, Indexed, Bitmap, CMYK proof, Lab), Proof Colors and Gamut Warning post-processing (`postProcessComposite`). |
@@ -96,7 +98,8 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `document.js` | `Layer`, `Document`, compositing (`render`, `renderList`, `drawBlended`), layer effects rendering, text and shape rasterisation (`refreshVector`), history, canvas resize and transform. |
 | `blend.js` | Blend mode table, Canvas composite mapping, per-pixel fallbacks, PSD blend name mapping. |
 | `selection.js` | Selection construction and maths: shapes, combine, feather, grow, border, smooth, magic wand, colour range, marching-ants path. |
-| `paths.js` | Path model, Bézier geometry, hit testing, curve fitting, selection to path, PSD path conversion. |
+| `paths.js` | Path model, Bézier geometry, hit testing, curve fitting, selection to path, PSD path conversion (including path operations). |
+| `shapes.js` | Shape layer rendering (fill with path operations, stroke alignment, caps, corners, dashes), `fillRegion` for any subpaths with operations, shape data helpers (`toPathData`, `addComponent`, `mergeShapeData`, `editableLive`, `setLive`) and PSD shape conversion (vector stroke options, `vectorOrigination` for live rectangles and ellipses). |
 | `gradient.js` | Gradient presets, LUTs and rendering shared by the tool, fill layers and Gradient Map. |
 | `io.js` | Open and save: PSD through `ag-psd`, raster formats, export. |
 
@@ -110,6 +113,8 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `inpaint.worker.js`, `client.js` | Worker wrapper and the promise client `retouch(op, args)` with main-thread fallback. |
 | `raw.js` | Camera Raw pipeline: white balance, tone, curve, detail, colour mixer, grading, optics, geometry, effects, presets, auto. |
 | `raw.worker.js` | Worker holding full, preview and draft images for the Camera Raw dialog. |
+| `vector.js` | Vector geometry: live shapes to subpaths (per-corner radii, polygons and stars with rounded corners), components and path operations, flattening, boolean results through `polygon-clipping` (vendored as `src/vendor/polygon-clipping.mjs`), Merge Shape Components, Curvature Pen handles, align and distribute offsets, SVG path parsing, stroke presets. |
+| `customshapes.js` | Strata's own custom shape library (SVG path data in a 100 × 100 box, in folders). |
 | `warp.js` | Triangle rasteriser, puppet mesh and ARAP solver, homographies for Perspective Warp, Bézier warp nets and presets. |
 
 ### `src/js/tools/`
@@ -119,9 +124,10 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `base.js` | Tool registry, `Surface`, paint target resolution, lock checks, rasterise prompts. |
 | `paint.js` | Brush engine (tips, dynamics, pressure) and Brush, Pencil, Eraser, Magic Eraser, Clone Stamp, History Brush, Healing, Spot Healing, Remove, Red Eye, Blur, Sharpen, Smudge, Dodge, Burn, Sponge. |
 | `select.js` | Marquees, lassos, Magic Wand, Quick Selection, Object Selection. |
-| `pen.js` | Pen, Freeform Pen, anchor tools, Path Selection, Direct Selection, path overlay drawing. |
+| `pen.js` | Pen, Freeform Pen, Curvature Pen, anchor tools, Path Selection, Direct Selection, path overlay drawing, path operations for new pen subpaths. |
+| `shape.js` | Rectangle, Ellipse, Triangle, Polygon, Star, Line and Custom Shape tools (Shape, Path and Pixels modes, path operations, Shift/Alt operation shortcuts), the user's custom shapes (localStorage `strata.customShapes`). |
 | `transform.js` | Free Transform, Transform Selection, instant flips and rotations. |
-| `misc.js` | Move, Crop, Eyedropper, Hand, Zoom, Gradient, Paint Bucket, Type, shape tools; font loading. |
+| `misc.js` | Move, Crop, Eyedropper, Hand, Zoom, Gradient, Paint Bucket, Type; font loading. |
 | `artboard.js` | Artboard tool. |
 
 ### `src/js/ui/`
@@ -131,8 +137,9 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `common.js` | Shared widgets (see "Core concepts"). |
 | `toolbar.js` | Toolbar with tool groups and flyouts. |
 | `optionsbar.js` | Context-sensitive options bar for every tool. |
+| `shapeoptions.js` | Options bar builders for the shape, pen and path selection tools (installed by `optionsbar.js` through `installShapeOptions`), the Stroke Options menu and dialog, path operation and path alignment menus. |
 | `panels/index.js` | Panel dock: tabbed panel groups, panel width resizing, `initPanels`. |
-| `panels/<name>.js` | One file per panel: `color`, `swatches`, `navigator`, `info`, `histogram`, `properties`, `adjustments`, `brushsettings`, `layers`, `channels`, `paths`, `history`, `actions`. Each exports a `<name>Panel(body)` mount function. `layers.js` also exports `layerContextMenu` and `adjMenuItems`; `adjustments.js` exports `ADJ_ICON`. |
+| `panels/<name>.js` | One file per panel: `color`, `swatches`, `shapes`, `navigator`, `info`, `histogram`, `properties`, `adjustments`, `brushsettings`, `layers`, `channels`, `paths`, `history`, `actions`. Each exports a `<name>Panel(body)` mount function. `layers.js` also exports `layerContextMenu` and `adjMenuItems`; `adjustments.js` exports `ADJ_ICON`; `shapeprops.js` is the shape layer section of the Properties panel. |
 | `adjui.js` | Editors for each adjustment (Properties panel and destructive dialogs). |
 | `dialogs/<name>.js` | One file per dialog: `newdoc`, `imagesize`, `canvassize`, `filter` (generic filter dialog with live preview), `adjustment` (destructive adjustment dialog), `colorpicker`, `layerstyle`, `liquify`, `preferences` (also `updateStatusText`), `export`, `shortcuts`. |
 | `cameraraw.js` | Camera Raw workspace. |
@@ -156,11 +163,11 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | Path | Role |
 | --- | --- |
 | `test/run-engine.mjs` | `npm test`. Runs every `test/engine/*.test.mjs` in its own Node process and fails if any file fails. Arguments filter by file name. |
-| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`, and `aibackends` (capability checks and each backend's request shape, with a stub `fetch`). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
+| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `vector` (with the custom shape library), `warp`, and `aibackends` (capability checks and each backend's request shape, with a stub `fetch`). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
 | `test/e2e/run.cjs` | `npm run test:e2e`. Runs each flow in `FLOWS` through `smoke.cjs`, one fresh app per flow, and fails if any flow fails. Arguments filter by flow name. On Linux without a display it re-runs itself under `xvfb-run -a`. |
 | `test/e2e/smoke.cjs` | Playwright launcher for Electron. Starts the app from source with a temporary `--user-data-dir`, blocks model hosts unless `STRATA_E2E_NETWORK=1`, runs one flow file, and exits non-zero on a thrown error, a failed check, an uncaught page error, or a console error other than expected offline noise. |
 | `test/e2e/lib.cjs` | Shared settings (`OUT`, `NETWORK`, `FIXTURES`, the offline-noise pattern) and `checker(errs, tag)`, the assertion helper flows use. |
-| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `genbackends.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
+| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `genbackends.cjs`, `shapes.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
 | `test/e2e/pk.cjs` | Start check for a packaged build. Run by hand: `node test/e2e/pk.cjs [path-to-exe]`. Not part of `test:e2e`. |
 | `test/fixtures/images/` | Public-domain and CC0 sample photos from scikit-image used by the Neural Filters flow. Licences in its README. |
 | `.github/workflows/ci.yml` | Runs `npm test` and `npm run test:e2e` on Ubuntu (under xvfb) and Windows for every pull request into `main` and every push to `main`. Uploads screenshots when a run fails. |
@@ -181,6 +188,10 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 
 **A dialog.** Create `ui/dialogs/<name>.js` exporting an async function that resolves to the chosen values (or `null` on Cancel), built with `modal` and the widgets from `ui/common.js`.
 
+**A custom shape.** Add SVG path data (M, L, H, V, C, S, Q, T, Z; no arcs) drawn in a 100 × 100 box to a group in `engine/customshapes.js`. Holes are separate subpaths (filled even-odd). The vector tests check that every shape parses, fits the box and has area. Never copy Adobe's shapes.
+
+**A shape or path feature.** Geometry goes in `engine/vector.js` (pure, with tests in `test/engine/vector.test.mjs`), drawing in `doc/shapes.js`. Keep new shape settings inside `L.data` so history, cloning and PSD handle them, and map them in `shapeDataFromPsd`/`shapeDataToPsd`.
+
 **A heavy computation.** Put the maths in `engine/` as a pure function, call it through a worker, and show progress with `withBusy`.
 
 **A test.** An engine change gets checks in the matching `test/engine/*.test.mjs` (or a new `<module>.test.mjs`, which `npm test` picks up by itself). A user-facing feature gets an Electron flow: a new `test/e2e/<name>.cjs` exporting `async (win, OUT, errs) => {}` that uses `checker(errs, '<name>')` from `lib.cjs`, added to `FLOWS` in `test/e2e/run.cjs`. Flows must pass offline: model downloads are blocked by default, so test AI features through their graceful failure or a stand-in model.
@@ -196,7 +207,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | Task | Command |
 | --- | --- |
 | Run from source | `npm install`, then `npm start` |
-| Engine tests | `npm test` (one file: `npm test -- warp`) |
+| Engine tests | `npm test` (one file: `npm test -- warp`). Runs `scripts/vendor.cjs` first. |
 | End-to-end flows | `npm run test:e2e` (some: `npm run test:e2e -- flow1 warps`). Screenshots go to `STRATA_E2E_OUT`, default `<tmp>/strata-e2e`. |
 | One flow by hand (Linux) | `xvfb-run -a node test/e2e/smoke.cjs test/e2e/flow1.cjs` |
 | Local installer (Windows only) | `npm run dist` |

@@ -1,4 +1,4 @@
-// Move, Crop, Eyedropper, Hand, Zoom, Gradient, Paint Bucket, Type, Shapes
+// Move, Crop, Eyedropper, Hand, Zoom, Gradient, Paint Bucket, Type (shape tools are in tools/shape.js)
 import { app, cmd } from '../state.js';
 import { createCanvas, ctx2d, cloneCanvas, clamp, alphaBounds, rectIntersect } from '../util.js';
 import { registerTool, opt, targetNow, Surface, docRect } from './base.js';
@@ -351,43 +351,3 @@ registerTool({
   keydown(e) { return !!this.editing; },
 });
 app.on('typeopt', (k, v) => { const t = app.tools?.type; const L = t?.editing?.layer || (app.doc?.active?.kind === 'text' ? app.doc.active : null); if (!L) return; L.data[k] = v; L.touch(); app.doc.invalidate(); if (t?.editing) t.place(); else app.doc.commit('Character Change', 'type'); });
-
-// ---------- Shapes ----------
-function shapeTool(id, label, icon, shape) {
-  registerTool({
-    id, label, icon, key: 'U', group: 'shape', cursor: 'crosshair',
-    defaults: { fill: null, stroke: null, strokeWidth: 3, radius: id === 'roundRect' ? 20 : 0, sides: 5, inner: 50, lineWeight: 4, noFill: false },
-    down(i) {
-      const o = opt(id);
-      this.p0 = { x: i.x, y: i.y }; this.p1 = { ...this.p0 };
-      const fill = o.noFill ? null : (o.fill || app.fg);
-      this.L = new Layer('shape', { name: app.doc.nextName({ rect: 'Rectangle', ellipse: 'Ellipse', polygon: 'Polygon', star: 'Star', line: 'Line', triangle: 'Triangle' }[shape] || 'Shape'), tx: [1, 0, 0, 1, i.x, i.y],
-        data: { shape: shape === 'triangle' ? 'polygon' : shape, w: 1, h: 1, fill: shape === 'line' ? null : fill, stroke: shape === 'line' ? (o.fill || app.fg) : o.stroke, strokeWidth: shape === 'line' ? o.lineWeight : o.strokeWidth, radius: o.radius, sides: shape === 'triangle' ? 3 : o.sides, inner: o.inner / 100 } });
-      app.doc.addLayer(this.L);
-    },
-    move(i) {
-      if (!this.L) return;
-      let w = i.x - this.p0.x, h = i.y - this.p0.y;
-      if (i.shift) { if (shape === 'line') { const a = Math.round(Math.atan2(h, w) / (Math.PI / 4)) * Math.PI / 4, l = Math.hypot(w, h); w = Math.cos(a) * l; h = Math.sin(a) * l; } else { const m = Math.max(Math.abs(w), Math.abs(h)); w = Math.sign(w || 1) * m; h = Math.sign(h || 1) * m; } }
-      let x = this.p0.x, y = this.p0.y;
-      if (i.alt && shape !== 'line') { x -= w; y -= h; w *= 2; h *= 2; }
-      if (shape === 'line') { this.L.tx = [1, 0, 0, 1, x, y]; this.L.data.w = w; this.L.data.h = h; }
-      else { this.L.tx = [1, 0, 0, 1, Math.min(x, x + w), Math.min(y, y + h)]; this.L.data.w = Math.abs(w); this.L.data.h = Math.abs(h); }
-      this.L.touch(); app.doc.invalidate();
-    },
-    up() {
-      const L = this.L; this.L = null; if (!L) return;
-      if (Math.abs(L.data.w) < 2 && Math.abs(L.data.h) < 2) {
-        if (shape === 'line') { app.doc.removeLayer(L.id); return; }
-        L.data.w = L.data.h = 100; L.touch();
-      }
-      app.doc.commit(L.name.replace(/ \d+$/, '') + ' Tool', icon);
-    },
-  });
-}
-shapeTool('rectShape', 'Rectangle Tool', 'rect', 'rect');
-shapeTool('ellipseShape', 'Ellipse Tool', 'ellipse', 'ellipse');
-shapeTool('triangleShape', 'Triangle Tool', 'triangle', 'triangle');
-shapeTool('polygonShape', 'Polygon Tool', 'polygon', 'polygon');
-shapeTool('starShape', 'Star Tool', 'star', 'star');
-shapeTool('lineShape', 'Line Tool', 'line', 'line');

@@ -9,6 +9,7 @@ import './tools/paint.js';
 import './tools/select.js';
 import './tools/misc.js';
 import './tools/pen.js';
+import './tools/shape.js';
 import './tools/artboard.js';
 import { loadFonts } from './tools/misc.js';
 import { initToolbar, setTool, cycleKey } from './ui/toolbar.js';

@@ -1,6 +1,7 @@
 // Vector paths: model, geometry, hit testing, conversion to/from selections.
 // A subpath: { closed: bool, pts: [{ x, y, in: {x,y}|null, out: {x,y}|null, smooth: bool }] }  (handles are absolute coords)
 import { uid } from '../util.js';
+import { shapeDataSubpaths } from '../engine/vector.js';
 
 export const clonePaths = (sp) => JSON.parse(JSON.stringify(sp || []));
 
@@ -111,35 +112,8 @@ export function transformPaths(subpaths, f) {
 }
 
 // ---------- shapes → paths ----------
-const K = 0.5522847498;
-export function shapeToSubpaths(s) {
-  const { w, h } = s;
-  if (s.shape === 'ellipse') {
-    const cx = w / 2, cy = h / 2, rx = w / 2, ry = h / 2;
-    const pts = [
-      { x: cx, y: cy - ry, in: { x: cx - rx * K, y: cy - ry }, out: { x: cx + rx * K, y: cy - ry }, smooth: true },
-      { x: cx + rx, y: cy, in: { x: cx + rx, y: cy - ry * K }, out: { x: cx + rx, y: cy + ry * K }, smooth: true },
-      { x: cx, y: cy + ry, in: { x: cx + rx * K, y: cy + ry }, out: { x: cx - rx * K, y: cy + ry }, smooth: true },
-      { x: cx - rx, y: cy, in: { x: cx - rx, y: cy + ry * K }, out: { x: cx - rx, y: cy - ry * K }, smooth: true },
-    ];
-    return [{ closed: true, pts }];
-  }
-  if (s.shape === 'line') return [{ closed: false, pts: [anchor(0, 0), anchor(w, h)] }];
-  if (s.shape === 'polygon' || s.shape === 'star') {
-    const n = Math.max(3, s.sides || 5), star = s.shape === 'star', k = star ? n * 2 : n, pts = [];
-    for (let i = 0; i < k; i++) { const a = -Math.PI / 2 + i * 2 * Math.PI / k, f = star && i % 2 ? (s.inner ?? 0.5) : 1; pts.push(anchor(w / 2 + Math.cos(a) * w / 2 * f, h / 2 + Math.sin(a) * h / 2 * f)); }
-    return [{ closed: true, pts }];
-  }
-  const r = Math.min(s.radius || 0, Math.abs(w) / 2, Math.abs(h) / 2);
-  if (r <= 0) return [{ closed: true, pts: [anchor(0, 0), anchor(w, 0), anchor(w, h), anchor(0, h)] }];
-  const c = r * K;
-  return [{ closed: true, pts: [
-    { x: r, y: 0, in: { x: r - c, y: 0 }, out: null }, { x: w - r, y: 0, in: null, out: { x: w - r + c, y: 0 } },
-    { x: w, y: r, in: { x: w, y: r - c }, out: null }, { x: w, y: h - r, in: null, out: { x: w, y: h - r + c } },
-    { x: w - r, y: h, in: { x: w - r + c, y: h }, out: null }, { x: r, y: h, in: null, out: { x: r - c, y: h } },
-    { x: 0, y: h - r, in: { x: 0, y: h - r + c }, out: null }, { x: 0, y: r, in: null, out: { x: 0, y: r - c } },
-  ].map(p => ({ smooth: false, ...p })) }];
-}
+// Every subpath of a shape layer's data (live shapes become one subpath each). Geometry is in engine/vector.js.
+export const shapeToSubpaths = (s) => shapeDataSubpaths(s);
 
 // ---------- simplification / fitting ----------
 export function rdp(pts, eps) {
@@ -207,15 +181,19 @@ export function selectionToSubpaths(selCanvas, tolerance = 2) {
 export function newPathRecord(name, subpaths = [], kind = 'saved') { return { id: uid(), name, kind, subpaths }; }
 
 // ---------- ag-psd conversion ----------
+// Path operations: a subpath with `op` starts a path component (written as that operation); one without `op` continues
+// the component before it (written as -1). Paths without any op are written the old way, every subpath combined.
 export function toPsdPaths(subpaths) {
-  return subpaths.map(s => ({
-    open: !s.closed, operation: 'combine',
+  const anyOp = subpaths.some(s => s.op);
+  return subpaths.map((s, i) => ({
+    open: !s.closed, operation: anyOp ? (s.op || (i === 0 ? 'combine' : undefined)) : 'combine', fillRule: s.rule === 'evenodd' ? 'even-odd' : 'non-zero',
     knots: s.pts.map(p => ({ linked: !!p.smooth, points: [(p.in || p).x, (p.in || p).y, p.x, p.y, (p.out || p).x, (p.out || p).y] })),
   }));
 }
 export function fromPsdPaths(paths) {
   return (paths || []).map(ps => ({
     closed: !ps.open,
+    ...(ps.operation ? { op: ps.operation === 'exclude' ? 'exclude' : ps.operation, rule: ps.fillRule === 'even-odd' ? 'evenodd' : 'nonzero' } : {}),
     pts: (ps.knots || []).map(k => { const [ix, iy, x, y, ox, oy] = k.points; const hasIn = Math.hypot(ix - x, iy - y) > 0.01, hasOut = Math.hypot(ox - x, oy - y) > 0.01; return { x, y, in: hasIn ? { x: ix, y: iy } : null, out: hasOut ? { x: ox, y: oy } : null, smooth: !!k.linked }; }),
   })).filter(s => s.pts.length);
 }

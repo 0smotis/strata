@@ -3,7 +3,8 @@ import { Document, Layer, refreshVector, DEFAULT_EFFECTS } from './document.js';
 import { createCanvas, ctx2d, bytesToImage, canvasToBytes, hexToRgb, rgbToHex } from '../util.js';
 import { fromPsdBlend, toPsdBlend } from './blend.js';
 import { defaultParams } from '../engine/adjust.js';
-import { toPsdPaths, fromPsdPaths, transformPaths, clonePaths, shapeToSubpaths as shapeSub } from './paths.js';
+import { toPsdPaths, fromPsdPaths } from './paths.js';
+import { shapeDataFromPsd, shapeDataToPsd } from './shapes.js';
 
 const psd = () => window.agPsd;
 export const basename = (p) => String(p).split(/[\\/]/).pop();
@@ -126,8 +127,7 @@ function readLayer(pl, doc, warnings) {
     // keep PS's own raster for fidelity until the user edits the text
     if (pl.canvas) { L._psdRaster = { canvas: pl.canvas, x: pl.left || 0, y: pl.top || 0 }; }
   } else if (pl.vectorFill && pl.vectorMask && pl.vectorMask.paths?.length) {
-    const vs = pl.vectorStroke || {};
-    L = new Layer('shape', { ...common, tx: [1, 0, 0, 1, 0, 0], data: { shape: 'path', subpaths: fromPsdPaths(pl.vectorMask.paths), fill: vs.fillEnabled === false ? null : (pl.vectorFill.type === 'color' ? col(pl.vectorFill.color) : '#808080'), stroke: vs.strokeEnabled ? (vs.content?.type === 'color' ? col(vs.content.color) : '#000000') : null, strokeWidth: unitVal(vs.lineWidth, 1) } });
+    L = new Layer('shape', { ...common, tx: [1, 0, 0, 1, 0, 0], data: shapeDataFromPsd(pl, fromPsdPaths(pl.vectorMask.paths), col, unitVal) });
     if (pl.canvas) L._psdRaster = { canvas: pl.canvas, x: pl.left || 0, y: pl.top || 0 };
   } else {
     L = new Layer('pixel', { ...common });
@@ -222,13 +222,7 @@ function writeLayer(L, doc, ctx = {}) {
   } else {
     const ct = doc.layerContent(L);
     if (ct.canvas) { out.canvas = ct.canvas; out.left = Math.round(ct.x); out.top = Math.round(ct.y); }
-    if (L.kind === 'shape') {
-      const s = L.data;
-      const sp = transformPaths(clonePaths(s.shape === 'path' ? s.subpaths : shapeSub(s)), (q) => ({ x: L.tx[0] * q.x + L.tx[2] * q.y + L.tx[4], y: L.tx[1] * q.x + L.tx[3] * q.y + L.tx[5] }));
-      out.vectorMask = { paths: toPsdPaths(sp) };
-      out.vectorFill = { type: 'color', color: hexToRgb(s.fill || '#000000') };
-      out.vectorStroke = { strokeEnabled: !!s.stroke, fillEnabled: !!s.fill, lineWidth: { units: 'Pixels', value: s.strokeWidth || 1 }, content: { type: 'color', color: hexToRgb(s.stroke || '#000000') }, lineAlignment: 'center', lineCapType: 'butt', lineJoinType: 'round', opacity: 1 };
-    }
+    if (L.kind === 'shape') Object.assign(out, shapeDataToPsd(L, toPsdPaths));
     if (L.kind === 'smart' && ctx.linked) {
       try {
         const id = (crypto.randomUUID ? crypto.randomUUID() : '20953ddb-9391-11ec-b4f1-' + Math.random().toString(16).slice(2, 14).padEnd(12, '0'));
