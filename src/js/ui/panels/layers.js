@@ -8,6 +8,7 @@ import { BLEND_MODES } from '../../doc/blend.js';
 import { ADJUSTMENT_TYPES, ADJUSTMENT_TYPES as __A } from '../../engine/adjust.js';
 import { buildPath2D } from '../../doc/paths.js';
 import { FILTERS as __F } from '../../engine/filters.js';
+import { FX_KINDS, FX_NAMES, effectList, hasEnabledEffects } from '../../engine/fx.js';
 
 // ---------- Layers ----------
 const thumbCache = new WeakMap();
@@ -59,7 +60,7 @@ export function layersPanel(body) {
   const fbtn = (icon, title, fn) => el('button', { class: 'ibtn', title, html: ICONS[icon], onclick: fn });
   foot.append(
     fbtn('link', 'Link layers', () => toast('Layer linking: select multiple layers with Ctrl/Shift-click to move them together.')),
-    fbtn('fx', 'Add a layer style', (e) => { const r = e.currentTarget.getBoundingClientRect(); showMenu(['dropShadow', 'innerShadow', 'outerGlow', 'stroke', 'colorOverlay', 'gradientOverlay'].map(k => ({ label: { dropShadow: 'Drop Shadow…', innerShadow: 'Inner Shadow…', outerGlow: 'Outer Glow…', stroke: 'Stroke…', colorOverlay: 'Color Overlay…', gradientOverlay: 'Gradient Overlay…' }[k], run: () => cmd('layerStyle', k) })).concat(['-', { label: 'Blending Options…', run: () => cmd('layerStyle', 'blending') }]), r.left, r.top - 200); }),
+    fbtn('fx', 'Add a layer style', (e) => { const r = e.currentTarget.getBoundingClientRect(); showMenu([{ label: 'Blending Options…', run: () => cmd('layerStyle', 'blending') }, '-', ...FX_KINDS.map((k) => ({ label: FX_NAMES[k] + '…', run: () => cmd('layerStyle', k) }))], r.left, r.top - 300); }),
     fbtn('mask', 'Add layer mask', () => cmd('addMask')),
     fbtn('adjust', 'Create new fill or adjustment layer', (e) => { const r = e.currentTarget.getBoundingClientRect(); showMenu(adjMenuItems(), r.left, r.top - 420); }),
     fbtn('folder', 'Create a new group', () => cmd('newGroup')),
@@ -155,7 +156,7 @@ export function layersPanel(body) {
     };
     r.append(nm);
     const badges = el('div', { class: 'badges' });
-    if (L.effects && Object.values(L.effects).some(f => f.enabled)) badges.append(el('span', { html: ICONS.fx, style: { width: '16px', display: 'inline-flex' } }));
+    if (hasEnabledEffects(L.effects)) badges.append(el('span', { html: ICONS.fx, style: { width: '16px', display: 'inline-flex' } }));
     if (L.locks.all || L.locks.background || L.locks.pixels || L.locks.position || L.locks.transparency) badges.append(el('span', { html: ICONS.lock, style: { display: 'inline-flex', opacity: L.locks.all || L.locks.background ? 1 : .5 } }));
     if (L.generative) badges.append(el('span', { html: ICONS.sparkle, title: 'Generative layer', style: { display: 'inline-flex' } }));
     r.append(badges);
@@ -202,15 +203,18 @@ export function layersPanel(body) {
     return out;
   }
   function fxRows(d, L, depth) {
-    if (!L.effects) return [];
-    const names = { dropShadow: 'Drop Shadow', innerShadow: 'Inner Shadow', outerGlow: 'Outer Glow', stroke: 'Stroke', colorOverlay: 'Color Overlay', gradientOverlay: 'Gradient Overlay' };
-    const on = Object.entries(L.effects).filter(([, v]) => v.enabled || v._shown);
-    if (!on.length) return [];
-    const out = [el('div', { class: 'lyr-fx', style: { paddingLeft: (64 + depth * 16) + 'px' } }, 'Effects')];
-    for (const [k, v] of on) {
-      const vis = el('div', { class: 'vis', html: v.enabled ? ICONS.eye : '' });
-      vis.onclick = (e) => { e.stopPropagation(); v.enabled = !v.enabled; v._shown = true; L.touch(); d.commit('Layer Style', 'fx'); };
-      out.push(el('div', { class: 'lyr-fx', style: { paddingLeft: (72 + depth * 16) + 'px' }, ondblclick: () => cmd('layerStyle', k) }, vis, names[k]));
+    if (!hasEnabledEffects(L.effects)) return [];
+    const fx = L.effects, hidden = !!fx.hidden;
+    const master = el('div', { class: 'vis', html: hidden ? '' : ICONS.eye, title: 'Show or hide all effects' });
+    master.onclick = (e) => { e.stopPropagation(); if (hidden) delete fx.hidden; else fx.hidden = true; L.touch(); d.commit(hidden ? 'Show Layer Effects' : 'Hide Layer Effects', 'fx'); };
+    const out = [el('div', { class: 'lyr-fx', style: { paddingLeft: (56 + depth * 16) + 'px' }, ondblclick: () => cmd('layerStyle', 'blending') }, master, 'Effects')];
+    for (const k of FX_KINDS) {
+      effectList(fx, k).forEach((v, i) => {
+        if (!v.enabled && !v._shown) return;
+        const vis = el('div', { class: 'vis', html: v.enabled && !hidden ? ICONS.eye : '' });
+        vis.onclick = (e) => { e.stopPropagation(); v.enabled = !v.enabled; v._shown = true; L.touch(); d.commit(v.enabled ? 'Show Effect' : 'Hide Effect', 'fx'); };
+        out.push(el('div', { class: 'lyr-fx', style: { paddingLeft: (72 + depth * 16) + 'px' }, ondblclick: () => cmd('layerStyle', k) }, vis, FX_NAMES[k]));
+      });
     }
     return out;
   }
@@ -239,12 +243,12 @@ export function layerContextMenu(L) {
     { label: 'Convert to Smart Object', cmd: 'convertToSmart' }, ...(L.kind === 'smart' ? [{ label: 'Edit Contents', cmd: 'editContents' }, { label: 'New Smart Object via Copy', cmd: 'newSmartViaCopy' }, { label: 'Replace Contents…', cmd: 'replaceContents' }, { label: 'Export Contents…', cmd: 'exportContents' }, { label: 'Reset Transform', cmd: 'resetTransform' }] : []), '-',
     { label: 'Artboard from Layers…', cmd: 'artboardFromLayers' },
     ...(L.isVector ? [{ label: L.kind === 'text' ? 'Rasterize Type' : 'Rasterize Layer', cmd: 'rasterize' }] : []),
-    ...(L.effects ? [{ label: 'Rasterize Layer Style', cmd: 'rasterizeStyle' }] : []),
+    ...(hasEnabledEffects(L.effects) ? [{ label: 'Rasterize Layer Style', cmd: 'rasterizeStyle' }] : []),
     L.mask ? { label: 'Disable Layer Mask', cmd: 'toggleMask' } : { label: 'Add Layer Mask', cmd: 'addMask' },
     L.vmask ? { label: 'Rasterize Vector Mask', cmd: 'rasterizeVectorMask' } : { label: 'Add Vector Mask', cmd: 'addVectorMask' }, ...(L.vmask ? [{ label: 'Delete Vector Mask', cmd: 'deleteVectorMask' }, { label: L.vmask.enabled === false ? 'Enable Vector Mask' : 'Disable Vector Mask', cmd: 'toggleVectorMask' }] : []),
     ...(L.mask ? [{ label: 'Apply Layer Mask', cmd: 'applyMask' }, { label: 'Delete Layer Mask', cmd: 'deleteMask' }] : []),
     { label: L.clipped ? 'Release Clipping Mask' : 'Create Clipping Mask', cmd: 'toggleClip' }, '-',
-    ...(L.effects ? [{ label: 'Copy Layer Style', cmd: 'copyStyle' }] : []), { label: 'Paste Layer Style', cmd: 'pasteStyle' }, ...(L.effects ? [{ label: 'Clear Layer Style', cmd: 'clearStyle' }] : []), '-',
+    ...(L.effects || L.blendOpts ? [{ label: 'Copy Layer Style', cmd: 'copyStyle' }] : []), { label: 'Paste Layer Style', cmd: 'pasteStyle' }, ...(L.effects || L.blendOpts ? [{ label: 'Clear Layer Style', cmd: 'clearStyle' }] : []), '-',
     { label: 'Merge Down', cmd: 'mergeDown' }, { label: 'Merge Visible', cmd: 'mergeVisible' }, { label: 'Flatten Image', cmd: 'flatten' }, '-',
     { label: 'Color', sub: [['none', 'No Color'], ['#e04a4a', 'Red'], ['#e8913a', 'Orange'], ['#e7d23d', 'Yellow'], ['#5fbf4a', 'Green'], ['#4a8be0', 'Blue'], ['#9a5ce0', 'Violet'], ['#8a8a8a', 'Gray']].map(([c, n]) => ({ label: n, run: () => { L.colorTag = c === 'none' ? null : c; app.doc.commit('Layer Color', 'layers'); } })) },
     '-', { label: 'Remove Background', cmd: 'removeBackground' }, { label: 'Select Subject', cmd: 'selectSubject' },

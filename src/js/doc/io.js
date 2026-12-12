@@ -1,5 +1,8 @@
 // File I/O: PSD (via ag-psd) and raster formats.
-import { Document, Layer, refreshVector, DEFAULT_EFFECTS } from './document.js';
+import { Document, Layer, refreshVector } from './document.js';
+import { defaultEffects, defaultEffect, effectList, hasEnabledEffects, normalizeBlendOpts, compactBlendOpts, blendIfActive, DEFAULT_GLOBAL_LIGHT } from '../engine/fx.js';
+import { matchContour, getPattern } from '../engine/fxpresets.js';
+import { readBlendRanges, writeBlendRanges, flattenForRecords } from './psdblend.js';
 import { createCanvas, ctx2d, bytesToImage, canvasToBytes, hexToRgb, rgbToHex } from '../util.js';
 import { fromPsdBlend, toPsdBlend } from './blend.js';
 import { defaultParams } from '../engine/adjust.js';
@@ -83,27 +86,180 @@ function readAdjustment(a) {
   return null;
 }
 
-function readEffects(fx) {
+// ----- layer styles (see engine/fx.js for Strata's model) -----
+const pct = (v, d) => (v == null ? d : Math.round(v * 100));
+const readContour = (c) => {
+  if (!c?.curve?.length) return { name: 'Linear', points: [[0, 0], [255, 255]] };
+  const out = { name: c.name || 'Custom', points: c.curve.map((p) => [Math.round(p.x), Math.round(p.y)]) };
+  const m = matchContour(out);
+  if (m?.corners) out.corners = [...m.corners];
+  return out;
+};
+const writeContour = (c) => ({ name: c?.name || 'Custom', curve: (c?.points || [[0, 0], [255, 255]]).map((p) => ({ x: p[0], y: p[1] })) });
+function readGradient(g) {
+  if (!g || g.type !== 'solid' || !g.colorStops?.length) return null;
+  const op = g.opacityStops || [];
+  const alphaAt = (t) => {
+    if (!op.length) return 1;
+    const s = [...op].sort((a, b) => a.location - b.location);
+    if (t <= s[0].location) return s[0].opacity;
+    for (let i = 0; i < s.length - 1; i++) if (t <= s[i + 1].location) { const f = (t - s[i].location) / Math.max(1e-6, s[i + 1].location - s[i].location); return s[i].opacity + (s[i + 1].opacity - s[i].opacity) * f; }
+    return s[s.length - 1].opacity;
+  };
+  return g.colorStops.map((c) => { const a = alphaAt(c.location); return { pos: c.location, color: col(c.color), ...(a < 0.999 ? { alpha: Math.round(a * 1000) / 1000 } : {}) }; });
+}
+const writeGradient = (stops, name = 'Custom') => ({
+  name, type: 'solid', smoothness: 1,
+  colorStops: stops.map((s) => ({ color: hexToRgb(s.color), location: s.pos, midpoint: 0.5 })),
+  opacityStops: stops.map((s) => ({ opacity: s.alpha ?? 1, location: s.pos, midpoint: 0.5 })),
+});
+const BEVEL_STYLE = { 'outer bevel': 'outerBevel', 'inner bevel': 'innerBevel', emboss: 'emboss', 'pillow emboss': 'pillowEmboss', 'stroke emboss': 'strokeEmboss' };
+const BEVEL_TECH = { smooth: 'smooth', 'chisel hard': 'chiselHard', 'chisel soft': 'chiselSoft' };
+const keyOf = (map, v) => Object.keys(map).find((k) => map[k] === v);
+
+export function readEffects(fx) {
   if (!fx) return null;
-  const E = DEFAULT_EFFECTS(); let any = false;
-  const one = (v) => Array.isArray(v) ? v[0] : v;
+  const E = defaultEffects();
+  const arr = (v) => (Array.isArray(v) ? v : v ? [v] : []);
+  const base = (kind, o) => ({ ...defaultEffect(kind), enabled: o.enabled !== false });
+  const shadow = (kind, o) => ({
+    ...base(kind, o), color: col(o.color), opacity: pct(o.opacity, 75), angle: o.angle ?? 120, useGlobalLight: o.useGlobalLight ?? true,
+    distance: unitVal(o.distance, 5), size: unitVal(o.size, 5), [kind === 'dropShadow' ? 'spread' : 'choke']: unitVal(o.choke, 0),
+    blend: fromPsdBlend(o.blendMode || 'multiply'), contour: readContour(o.contour), antialias: !!o.antialiased, noise: pct(o.noise, 0),
+    ...(kind === 'dropShadow' ? { knocksOut: o.layerConceals !== false } : {}),
+  });
+  const glow = (kind, o) => {
+    const grad = readGradient(o.gradient);
+    return {
+      ...base(kind, o), blend: fromPsdBlend(o.blendMode || 'screen'), opacity: pct(o.opacity, 75), noise: pct(o.noise, 0),
+      fill: grad ? 'gradient' : 'color', color: o.color ? col(o.color) : '#ffffbe', ...(grad ? { gradient: { stops: grad, reverse: false } } : {}),
+      technique: o.technique === 'precise' ? 'precise' : 'softer', size: unitVal(o.size, kind === 'outerGlow' ? 10 : 5),
+      [kind === 'outerGlow' ? 'spread' : 'choke']: unitVal(o.choke, 0), contour: readContour(o.contour), antialias: !!o.antialiased,
+      range: pct(o.range, 50), jitter: pct(o.jitter, 0), ...(kind === 'innerGlow' ? { source: o.source === 'center' ? 'center' : 'edge' } : {}),
+    };
+  };
   try {
-    const ds = one(fx.dropShadow);
-    if (ds) { any = true; Object.assign(E.dropShadow, { enabled: ds.enabled !== false, color: col(ds.color), opacity: Math.round((ds.opacity ?? 0.75) * 100), angle: ds.angle ?? 120, distance: unitVal(ds.distance, 5), size: unitVal(ds.size, 5), spread: unitVal(ds.choke, 0), blend: fromPsdBlend(ds.blendMode || 'multiply') }); }
-    const st = one(fx.stroke);
-    if (st) { any = true; Object.assign(E.stroke, { enabled: st.enabled !== false, color: col(st.color), opacity: Math.round((st.opacity ?? 1) * 100), size: unitVal(st.size, 3), position: st.position || 'outside' }); }
-    const og = fx.outerGlow;
-    if (og) { any = true; Object.assign(E.outerGlow, { enabled: og.enabled !== false, color: col(og.color), opacity: Math.round((og.opacity ?? 0.75) * 100), size: unitVal(og.size, 10), blend: fromPsdBlend(og.blendMode || 'screen') }); }
-    const sf = one(fx.solidFill);
-    if (sf) { any = true; Object.assign(E.colorOverlay, { enabled: sf.enabled !== false, color: col(sf.color), opacity: Math.round((sf.opacity ?? 1) * 100), blend: fromPsdBlend(sf.blendMode || 'normal') }); }
-    const is = one(fx.innerShadow);
-    if (is) { any = true; Object.assign(E.innerShadow, { enabled: is.enabled !== false, color: col(is.color), opacity: Math.round((is.opacity ?? 0.75) * 100), angle: is.angle ?? 120, distance: unitVal(is.distance, 5), size: unitVal(is.size, 5) }); }
-  } catch (e) { console.warn(e); }
-  return any ? E : null;
+    if (fx.dropShadow) E.dropShadow = arr(fx.dropShadow).map((o) => shadow('dropShadow', o));
+    if (fx.innerShadow) E.innerShadow = arr(fx.innerShadow).map((o) => shadow('innerShadow', o));
+    if (fx.outerGlow) E.outerGlow = glow('outerGlow', fx.outerGlow);
+    if (fx.innerGlow) E.innerGlow = glow('innerGlow', fx.innerGlow);
+    if (fx.bevel) {
+      const o = fx.bevel;
+      E.bevel = {
+        ...base('bevel', o), style: BEVEL_STYLE[o.style] || 'innerBevel', technique: BEVEL_TECH[o.technique] || 'smooth', depth: pct(o.strength, 100),
+        direction: o.direction === 'down' ? 'down' : 'up', size: unitVal(o.size, 5), soften: unitVal(o.soften, 0), angle: o.angle ?? 120, altitude: o.altitude ?? 30,
+        useGlobalLight: o.useGlobalLight ?? true, gloss: readContour(o.contour), glossAntialias: !!o.antialiasGloss,
+        highlightBlend: fromPsdBlend(o.highlightBlendMode || 'screen'), highlightColor: o.highlightColor ? col(o.highlightColor) : '#ffffff', highlightOpacity: pct(o.highlightOpacity, 75),
+        shadowBlend: fromPsdBlend(o.shadowBlendMode || 'multiply'), shadowColor: o.shadowColor ? col(o.shadowColor) : '#000000', shadowOpacity: pct(o.shadowOpacity, 75),
+        contourEnabled: !!o.useShape, textureEnabled: !!o.useTexture,
+        ...(o.pattern ? { texture: { id: o.pattern.id, name: o.pattern.name } } : {}), ...(o.scale != null ? { textureScale: pct(o.scale, 100) } : {}),
+      };
+    }
+    if (fx.satin) {
+      const o = fx.satin;
+      E.satin = { ...base('satin', o), blend: fromPsdBlend(o.blendMode || 'multiply'), color: col(o.color), opacity: pct(o.opacity, 50), angle: o.angle ?? 19, distance: unitVal(o.distance, 11), size: unitVal(o.size, 14), contour: readContour(o.contour), antialias: !!o.antialiased, invert: !!o.invert };
+    }
+    if (fx.solidFill) E.colorOverlay = arr(fx.solidFill).map((o) => ({ ...base('colorOverlay', o), color: col(o.color), opacity: pct(o.opacity, 100), blend: fromPsdBlend(o.blendMode || 'normal') }));
+    if (fx.gradientOverlay) E.gradientOverlay = arr(fx.gradientOverlay).map((o) => ({
+      ...base('gradientOverlay', o), blend: fromPsdBlend(o.blendMode || 'normal'), opacity: pct(o.opacity, 100), stops: readGradient(o.gradient) || defaultEffect('gradientOverlay').stops,
+      reverse: !!o.reverse, dither: !!o.dither, type: o.type || 'linear', align: o.align !== false, angle: o.angle ?? 90, scale: pct(o.scale, 100), offsetX: o.offset ? Math.round(o.offset.x * 100) : 0, offsetY: o.offset ? Math.round(o.offset.y * 100) : 0,
+    }));
+    if (fx.patternOverlay) {
+      const o = fx.patternOverlay;
+      E.patternOverlay = { ...base('patternOverlay', o), blend: fromPsdBlend(o.blendMode || 'normal'), opacity: pct(o.opacity, 100), pattern: o.pattern ? { id: o.pattern.id, name: o.pattern.name } : defaultEffect('patternOverlay').pattern, scale: pct(o.scale, 100), link: o.align !== false, phaseX: o.phase?.x || 0, phaseY: o.phase?.y || 0 };
+    }
+    if (fx.stroke) E.stroke = arr(fx.stroke).map((o) => {
+      const e = { ...base('stroke', o), color: o.color ? col(o.color) : '#000000', opacity: pct(o.opacity, 100), size: unitVal(o.size, 3), position: o.position || 'outside', blend: fromPsdBlend(o.blendMode || 'normal'), overprint: !!o.overprint, fill: o.fillType || 'color' };
+      if (o.gradient) e.gradient = { stops: readGradient(o.gradient) || defaultEffect('stroke').gradient.stops, reverse: !!o.gradient.reverse, type: o.gradient.style || 'linear', angle: o.gradient.angle ?? 90, scale: pct(o.gradient.scale, 100), align: o.gradient.align !== false };
+      if (o.pattern) { e.pattern = { id: o.pattern.id, name: o.pattern.name }; e.patternLink = o.pattern.linked !== false; if (o.pattern.scale != null) e.patternScale = pct(o.pattern.scale, 100); }
+      return e;
+    });
+    if (fx.disabled) E.hidden = true;
+  } catch (e) { console.warn('layer style import failed', e); }
+  return hasEnabledEffects(E) || Object.keys(fx).some((k) => k !== 'disabled' && k !== 'scale') ? E : null;
+}
+
+export function writeEffects(fx) {
+  if (!fx || !hasEnabledEffects(fx)) return null;
+  const e = {};
+  const px = (v) => ({ units: 'Pixels', value: v });
+  const on = (k) => effectList(fx, k).filter((x) => x.enabled);
+  const shadow = (o, kind) => ({
+    enabled: true, color: hexToRgb(o.color), opacity: o.opacity / 100, angle: o.angle, useGlobalLight: !!o.useGlobalLight, distance: px(o.distance), size: px(o.size),
+    choke: px(kind === 'dropShadow' ? o.spread : o.choke), blendMode: toPsdBlend(o.blend), contour: writeContour(o.contour), antialiased: !!o.antialias, noise: (o.noise || 0) / 100,
+    ...(kind === 'dropShadow' ? { layerConceals: o.knocksOut !== false } : {}),
+  });
+  const glow = (o, kind) => ({
+    enabled: true, blendMode: toPsdBlend(o.blend), opacity: o.opacity / 100, noise: (o.noise || 0) / 100,
+    ...(o.fill === 'gradient' ? { gradient: writeGradient(o.gradient.stops) } : { color: hexToRgb(o.color) }),
+    technique: o.technique === 'precise' ? 'precise' : 'softer', size: px(o.size), choke: px(kind === 'outerGlow' ? o.spread : o.choke),
+    contour: writeContour(o.contour), antialiased: !!o.antialias, range: o.range / 100, jitter: (o.jitter || 0) / 100,
+    ...(kind === 'innerGlow' ? { source: o.source === 'center' ? 'center' : 'edge' } : {}),
+  });
+  if (on('dropShadow').length) e.dropShadow = on('dropShadow').map((o) => shadow(o, 'dropShadow'));
+  if (on('innerShadow').length) e.innerShadow = on('innerShadow').map((o) => shadow(o, 'innerShadow'));
+  if (fx.outerGlow?.enabled) e.outerGlow = glow(fx.outerGlow, 'outerGlow');
+  if (fx.innerGlow?.enabled) e.innerGlow = glow(fx.innerGlow, 'innerGlow');
+  if (fx.bevel?.enabled) {
+    const o = fx.bevel;
+    e.bevel = {
+      enabled: true, style: keyOf(BEVEL_STYLE, o.style) || 'inner bevel', technique: keyOf(BEVEL_TECH, o.technique) || 'smooth', strength: o.depth / 100, direction: o.direction === 'down' ? 'down' : 'up',
+      size: px(o.size), soften: px(o.soften), angle: o.angle, altitude: o.altitude, useGlobalLight: !!o.useGlobalLight, contour: writeContour(o.gloss), antialiasGloss: !!o.glossAntialias,
+      highlightBlendMode: toPsdBlend(o.highlightBlend), highlightColor: hexToRgb(o.highlightColor), highlightOpacity: o.highlightOpacity / 100,
+      shadowBlendMode: toPsdBlend(o.shadowBlend), shadowColor: hexToRgb(o.shadowColor), shadowOpacity: o.shadowOpacity / 100,
+      useShape: !!o.contourEnabled, useTexture: !!o.textureEnabled,
+    };
+  }
+  if (fx.satin?.enabled) {
+    const o = fx.satin;
+    e.satin = { enabled: true, blendMode: toPsdBlend(o.blend), color: hexToRgb(o.color), opacity: o.opacity / 100, angle: o.angle, distance: px(o.distance), size: px(o.size), contour: writeContour(o.contour), antialiased: !!o.antialias, invert: !!o.invert };
+  }
+  if (on('colorOverlay').length) e.solidFill = on('colorOverlay').map((o) => ({ enabled: true, color: hexToRgb(o.color), opacity: o.opacity / 100, blendMode: toPsdBlend(o.blend) }));
+  if (on('gradientOverlay').length) e.gradientOverlay = on('gradientOverlay').map((o) => ({
+    enabled: true, blendMode: toPsdBlend(o.blend), opacity: o.opacity / 100, gradient: writeGradient(o.stops), type: o.type || 'linear', angle: o.angle, scale: o.scale / 100,
+    reverse: !!o.reverse, dither: !!o.dither, align: o.align !== false, offset: { x: (o.offsetX || 0) / 100, y: (o.offsetY || 0) / 100 },
+  }));
+  if (fx.patternOverlay?.enabled) {
+    const o = fx.patternOverlay;
+    e.patternOverlay = { enabled: true, blendMode: toPsdBlend(o.blend), opacity: o.opacity / 100, pattern: { name: o.pattern.name || o.pattern.id, id: o.pattern.id }, scale: o.scale / 100, align: !!o.link, phase: { x: o.phaseX || 0, y: o.phaseY || 0 } };
+  }
+  if (on('stroke').length) e.stroke = on('stroke').map((o) => {
+    const s = { enabled: true, opacity: o.opacity / 100, size: px(o.size), position: o.position, fillType: o.fill || 'color', blendMode: toPsdBlend(o.blend), overprint: !!o.overprint, color: hexToRgb(o.color) };
+    if (o.fill === 'gradient') s.gradient = { ...writeGradient(o.gradient.stops), style: o.gradient.type || 'linear', angle: o.gradient.angle ?? 90, scale: (o.gradient.scale ?? 100) / 100, reverse: !!o.gradient.reverse, align: o.gradient.align !== false };
+    if (o.fill === 'pattern') s.pattern = { name: o.pattern.name || o.pattern.id, id: o.pattern.id, linked: !!o.patternLink };
+    return s;
+  });
+  if (fx.hidden) e.disabled = true;
+  return e;
+}
+
+// Blending options stored in layer records (Blend If is handled in psdblend.js).
+function readBlendOpts(pl) {
+  const o = normalizeBlendOpts(null);
+  if (pl.knockout) o.knockout = 'shallow';
+  if (pl.blendInteriorElements != null) o.interiorAsGroup = !!pl.blendInteriorElements;
+  if (pl.blendClippendElements != null) o.clippedAsGroup = !!pl.blendClippendElements;
+  if (pl.transparencyShapesLayer != null) o.transparencyShapes = !!pl.transparencyShapesLayer;
+  if (pl.layerMaskAsGlobalMask != null) o.maskHidesEffects = !!pl.layerMaskAsGlobalMask;
+  if (Array.isArray(pl.channelBlendingRestrictions)) for (const c of pl.channelBlendingRestrictions) { const k = ['r', 'g', 'b'][c]; if (k) o.channels[k] = false; }
+  if (pl._blendIf) for (const k of ['gray', 'r', 'g', 'b']) if (pl._blendIf[k]) o.blendIf[k] = { src: [...pl._blendIf[k].src], dst: [...pl._blendIf[k].dst] };
+  return compactBlendOpts(o);
+}
+function writeBlendOpts(L, out) {
+  const o = L.blendOpts;
+  if (!o) return;
+  if (o.knockout && o.knockout !== 'none') out.knockout = true;
+  if (o.interiorAsGroup) out.blendInteriorElements = true;
+  if (o.clippedAsGroup === false) out.blendClippendElements = false;
+  if (o.transparencyShapes === false) out.transparencyShapesLayer = false;
+  if (o.maskHidesEffects) out.layerMaskAsGlobalMask = true;
+  const off = ['r', 'g', 'b'].map((k, i) => (o.channels?.[k] === false ? i : -1)).filter((i) => i >= 0);
+  // ag-psd's reader drops the last entry, so the last channel is written twice (Photoshop ignores the repeat)
+  if (off.length) out.channelBlendingRestrictions = [...off, off[off.length - 1]];
 }
 
 function readLayer(pl, doc, warnings) {
-  const common = { name: pl.name || 'Layer', visible: !pl.hidden, opacity: pl.opacity ?? 1, fillOpacity: pl.fillOpacity ?? 1, blend: fromPsdBlend(pl.blendMode), clipped: !!pl.clipping, effects: readEffects(pl.effects) };
+  const common = { name: pl.name || 'Layer', visible: !pl.hidden, opacity: pl.opacity ?? 1, fillOpacity: pl.fillOpacity ?? 1, blend: fromPsdBlend(pl.blendMode), clipped: !!pl.clipping, effects: readEffects(pl.effects), blendOpts: readBlendOpts(pl) };
   let L;
   if (pl.children) {
     L = new Layer('group', { ...common, children: pl.children.map(c => readLayer(c, doc, warnings)).filter(Boolean), collapsed: !pl.opened });
@@ -153,7 +309,14 @@ export async function openPsd(bytes, name, path) {
   const warnings = new Set();
   if (file.colorMode != null && file.colorMode !== 3 && file.colorMode !== 1) warnings.add('This document is not RGB; it was converted to RGB.');
   if (file.bitsPerChannel && file.bitsPerChannel > 8) warnings.add(`${file.bitsPerChannel}-bit document was converted to 8 bits/channel.`);
+  if (file.imageResources?.globalAngle != null) doc.globalLight = { angle: file.imageResources.globalAngle, altitude: file.imageResources.globalAltitude ?? DEFAULT_GLOBAL_LIGHT().altitude };
   if (file.children && file.children.length) {
+    // Blend If: ag-psd skips the layer records' blending ranges, so read them from the bytes
+    try {
+      const ranges = readBlendRanges(bytes);
+      const flat = flattenForRecords(file.children);
+      if (ranges && ranges.length === flat.length) flat.forEach((pl, i) => { if (pl && ranges[i]) pl._blendIf = ranges[i]; });
+    } catch (e) { console.warn('Blend If import failed', e); }
     doc.layers = file.children.map(c => readLayer(c, doc, warnings)).filter(Boolean);
   } else if (file.canvas) {
     const L = doc.newPixelLayer('Background'); ctx2d(L.canvas).drawImage(file.canvas, 0, 0); L.locks.background = true; L.locks.position = true; doc.layers = [L];
@@ -185,6 +348,15 @@ export async function openPsd(bytes, name, path) {
   doc.activeId = top ? top.id : null; doc.selectedIds = new Set(doc.activeId ? [doc.activeId] : []);
   if (file.imageResources?.resolutionInfo) doc.resolution = Math.round(file.imageResources.resolutionInfo.horizontalResolution || 72);
   doc.commit('Open', 'open'); doc.dirty = false;
+  // patterns live in the file's pattern resource, which Strata cannot read yet; name the ones shown as placeholders
+  const missing = new Set();
+  for (const L of doc.all()) {
+    const fx = L.effects;
+    if (!fx) continue;
+    const pats = [fx.patternOverlay?.enabled && fx.patternOverlay.pattern, fx.bevel?.enabled && fx.bevel.textureEnabled && fx.bevel.texture, ...effectList(fx, 'stroke').filter((e) => e.enabled && e.fill === 'pattern').map((e) => e.pattern)];
+    for (const p of pats) if (p && !getPattern(p.id)) missing.add(p.name || p.id);
+  }
+  for (const n of missing) warnings.add(`Pattern "${n}" is not available in Strata, so a placeholder is shown. It is kept when you save.`);
   doc.importWarnings = [...warnings];
   return doc;
 }
@@ -249,16 +421,9 @@ function writeLayer(L, doc, ctx = {}) {
   if (L.mask) {
     out.mask = { canvas: alphaToGrayMask(L.mask.canvas), left: L.mask.x, top: L.mask.y, defaultColor: L.mask.def, disabled: L.mask.enabled === false };
   }
-  const fx = L.effects;
-  if (fx) {
-    const e = {};
-    const px = (v) => ({ units: 'Pixels', value: v });
-    if (fx.dropShadow.enabled) e.dropShadow = [{ enabled: true, color: hexToRgb(fx.dropShadow.color), opacity: fx.dropShadow.opacity / 100, angle: fx.dropShadow.angle, distance: px(fx.dropShadow.distance), size: px(fx.dropShadow.size), blendMode: toPsdBlend(fx.dropShadow.blend) }];
-    if (fx.stroke.enabled) e.stroke = [{ enabled: true, color: hexToRgb(fx.stroke.color), opacity: fx.stroke.opacity / 100, size: px(fx.stroke.size), position: fx.stroke.position, fillType: 'color', blendMode: 'normal' }];
-    if (fx.outerGlow.enabled) e.outerGlow = { enabled: true, color: hexToRgb(fx.outerGlow.color), opacity: fx.outerGlow.opacity / 100, size: px(fx.outerGlow.size), blendMode: toPsdBlend(fx.outerGlow.blend) };
-    if (fx.colorOverlay.enabled) e.solidFill = [{ enabled: true, color: hexToRgb(fx.colorOverlay.color), opacity: fx.colorOverlay.opacity / 100, blendMode: toPsdBlend(fx.colorOverlay.blend) }];
-    if (Object.keys(e).length) out.effects = e;
-  }
+  const fxOut = writeEffects(L.effects);
+  if (fxOut) out.effects = fxOut;
+  writeBlendOpts(L, out);
   return out;
 }
 
@@ -270,14 +435,27 @@ export function savePsdBytes(doc) {
     width: doc.width, height: doc.height,
     canvas: composite,
     children: doc.layers.map(L => writeLayer(L, doc, wctx)).filter(Boolean),
-    imageResources: { resolutionInfo: { horizontalResolution: doc.resolution, horizontalResolutionUnit: 'PPI', widthUnit: 'Inches', verticalResolution: doc.resolution, verticalResolutionUnit: 'PPI', heightUnit: 'Inches' } },
+    channels: 4, // makes ag-psd leave room for gray + RGB Blend If ranges in every layer record
+    imageResources: { globalAngle: Math.round(doc.globalLight.angle), globalAltitude: Math.round(doc.globalLight.altitude), resolutionInfo: { horizontalResolution: doc.resolution, horizontalResolutionUnit: 'PPI', widthUnit: 'Inches', verticalResolution: doc.resolution, verticalResolutionUnit: 'PPI', heightUnit: 'Inches' } },
   };
   if (wctx.linked.length) file.linkedFiles = wctx.linked;
   let buf;
   try { buf = P.writePsd(file, { invalidateTextLayers: true, generateThumbnail: true, trimImageData: true }); }
   catch (e) { console.warn('PSD write with smart objects failed, retrying flattened smart objects', e); delete file.linkedFiles; const strip = (ls) => ls.forEach(l => { delete l.placedLayer; if (l.children) strip(l.children); }); strip(file.children); buf = P.writePsd(file, { invalidateTextLayers: true, generateThumbnail: true, trimImageData: true }); }
-  return new Uint8Array(buf);
+  const bytes = new Uint8Array(buf);
+  // Blend If: patch the ranges ag-psd wrote as defaults
+  try {
+    const flat = flattenForRecords(file.children);
+    const byOut = new Map();
+    const pair = (outs, ls) => outs.forEach((o, i) => { byOut.set(o, ls[i]); if (o.children) pair(o.children, ls[i].children.filter((c) => writeLayerKeeps(c))); });
+    pair(file.children, doc.layers.filter((l) => writeLayerKeeps(l)));
+    const list = flat.map((o) => { const L = o && byOut.get(o); return L && blendIfActive(L.blendOpts) ? L.blendOpts.blendIf : null; });
+    if (list.some(Boolean)) writeBlendRanges(bytes, list);
+  } catch (e) { console.warn('Blend If export failed', e); }
+  return bytes;
 }
+// Whether writeLayer produces a record for L (it skips adjustments the PSD writer cannot express).
+const writeLayerKeeps = (L) => L.kind !== 'adjustment' || !!writeAdjustment(L.data);
 
 export async function exportBytes(doc, format = 'png', quality = 0.92, opts = {}) {
   doc._noProof = true; let c; try { c = doc.render(true); } finally { doc._noProof = false; doc.invalidate(); }

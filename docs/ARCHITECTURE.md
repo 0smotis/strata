@@ -1,6 +1,6 @@
 # Strata: architecture and module map
 
-_Last updated 2026-12-12, against `main` at v0.3.0 plus F0.2 (test and CI harness) and F0.3 (big files split)._
+_Last updated 2026-12-12, against `main` at v0.3.0 plus F0.2 (test and CI harness), F0.3 (big files split) and P1.1 (layer styles)._
 
 ## Shape of the app
 
@@ -30,7 +30,8 @@ Electron main process            Renderer (one window, ES modules, no bundler)
 | Commands | `state.js`, `commands/` | Every action is a named command registered with `defineCommands({ name: { run, enabled? } })` and invoked with `cmd('name', ...args)`. Menus, shortcuts, command search and Actions all go through commands. |
 | Menus and shortcuts | `commands/menus.js` | `MENUS` (menu bar tree) and `SHORTCUTS` are exported data. About 200 commands exist. |
 | Document | `doc/document.js` | `Document` (an `Emitter`) holds the layer tree, selection, guides, history. `doc.commit(name, icon)` records an undo state. `doc.invalidate()` requests a re-render. |
-| Layer | `doc/document.js` | `Layer(kind)` where kind is `pixel`, `text`, `shape`, `fill`, `adjustment`, `group` or `smart`. Fields include `canvas`, `x`/`y`, `mask`, `vmask`, `effects`, `tx`, `smart`, `smartFilters`, `artboard`, `generative`. |
+| Layer | `doc/document.js` | `Layer(kind)` where kind is `pixel`, `text`, `shape`, `fill`, `adjustment`, `group` or `smart`. Fields include `canvas`, `x`/`y`, `mask`, `vmask`, `effects`, `blendOpts`, `tx`, `smart`, `smartFilters`, `artboard`, `generative`. |
+| Layer styles | `engine/fx.js`, `doc/document.js` | `L.effects` holds every effect (stackable ones as arrays, top instance first; see `defaultEffects`). `L.blendOpts` holds Blend If, knockout, channels and the advanced blending switches, or `null` at defaults. `doc.globalLight` is `{ angle, altitude }`. The compositor cuts the layer's region out, calls the pure `computeLayerEffects`, caches the result per layer, and composites the effect layers below, inside and above the layer body. |
 | Selection | `doc/selection.js` | A document-sized canvas: white RGB, alpha is the selection amount. |
 | Paths | `doc/paths.js` | Subpaths of anchors with absolute in/out handles. |
 | History | `doc/document.js` | Snapshot based. Layer bitmaps are shared between snapshots through a bitmap cache and garbage collected. |
@@ -92,12 +93,13 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 
 | File | Role |
 | --- | --- |
-| `document.js` | `Layer`, `Document`, compositing (`render`, `renderList`, `drawBlended`), layer effects rendering, text and shape rasterisation (`refreshVector`), history, canvas resize and transform. |
+| `document.js` | `Layer`, `Document`, compositing (`render`, `renderList`, `drawBlended`, `drawBlendedAt`), layer effects compositing and cache (`layerEffects`), Blend If and channel restrictions (`drawBody`), knockout backdrops (`knockoutContext`), text and shape rasterisation (`refreshVector`), history, canvas resize and transform. |
 | `blend.js` | Blend mode table, Canvas composite mapping, per-pixel fallbacks, PSD blend name mapping. |
 | `selection.js` | Selection construction and maths: shapes, combine, feather, grow, border, smooth, magic wand, colour range, marching-ants path. |
 | `paths.js` | Path model, Bézier geometry, hit testing, curve fitting, selection to path, PSD path conversion. |
 | `gradient.js` | Gradient presets, LUTs and rendering shared by the tool, fill layers and Gradient Map. |
-| `io.js` | Open and save: PSD through `ag-psd`, raster formats, export. |
+| `io.js` | Open and save: PSD through `ag-psd` (including every layer effect, blending option and Global Light), raster formats, export. |
+| `psdblend.js` | Pure. Reads and patches the Blend If ranges in PSD layer records, which `ag-psd` skips. |
 
 ### `src/js/engine/`: pure maths (Node and worker safe)
 
@@ -105,6 +107,8 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | --- | --- |
 | `adjust.js` | The 15 adjustments, LUT builders, histogram, auto tone/contrast/colour, equalize, desaturate. |
 | `filters.js` | `FILTERS` registry (each entry: `name`, `category`, `params`, `run`), `FILTER_CATEGORIES`, blur primitives. |
+| `fx.js` | Layer style model (`defaultEffects`, `normalizeEffects`, `defaultBlendOpts`) and maths: signed distance fields, blur, contours, every effect mask, bevel lighting, gradient and pattern fills, Blend If weights, and `computeLayerEffects`, which turns a layer region and its style into effect layers. |
+| `fxpresets.js` | Original contour, pattern and layer style presets. |
 | `inpaint.js` | Content-aware fill (PatchMatch), healing, spot healing, source-offset search. |
 | `inpaint.worker.js`, `client.js` | Worker wrapper and the promise client `retouch(op, args)` with main-thread fallback. |
 | `raw.js` | Camera Raw pipeline: white balance, tone, curve, detail, colour mixer, grading, optics, geometry, effects, presets, auto. |
@@ -133,7 +137,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `panels/index.js` | Panel dock: tabbed panel groups, panel width resizing, `initPanels`. |
 | `panels/<name>.js` | One file per panel: `color`, `swatches`, `navigator`, `info`, `histogram`, `properties`, `adjustments`, `brushsettings`, `layers`, `channels`, `paths`, `history`, `actions`. Each exports a `<name>Panel(body)` mount function. `layers.js` also exports `layerContextMenu` and `adjMenuItems`; `adjustments.js` exports `ADJ_ICON`. |
 | `adjui.js` | Editors for each adjustment (Properties panel and destructive dialogs). |
-| `dialogs/<name>.js` | One file per dialog: `newdoc`, `imagesize`, `canvassize`, `filter` (generic filter dialog with live preview), `adjustment` (destructive adjustment dialog), `colorpicker`, `layerstyle`, `liquify`, `preferences` (also `updateStatusText`), `export`, `shortcuts`. |
+| `dialogs/<name>.js` | One file per dialog: `newdoc`, `imagesize`, `canvassize`, `filter` (generic filter dialog with live preview), `adjustment` (destructive adjustment dialog), `colorpicker`, `layerstyle` (Layer Style, Global Light, Contour Editor and the saved styles in `localStorage`), `liquify`, `preferences` (also `updateStatusText`), `export`, `shortcuts`. |
 | `cameraraw.js` | Camera Raw workspace. |
 | `warps.js` | Puppet Warp, Perspective Warp and Warp on-canvas workspaces. |
 | `neural.js` | Neural Filters workspace. |
@@ -151,11 +155,11 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | Path | Role |
 | --- | --- |
 | `test/run-engine.mjs` | `npm test`. Runs every `test/engine/*.test.mjs` in its own Node process and fails if any file fails. Arguments filter by file name. |
-| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`. Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
+| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `fx` (layer styles and `doc/psdblend.js`), `inpaint`, `neural`, `raw`, `warp`. Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
 | `test/e2e/run.cjs` | `npm run test:e2e`. Runs each flow in `FLOWS` through `smoke.cjs`, one fresh app per flow, and fails if any flow fails. Arguments filter by flow name. On Linux without a display it re-runs itself under `xvfb-run -a`. |
 | `test/e2e/smoke.cjs` | Playwright launcher for Electron. Starts the app from source with a temporary `--user-data-dir`, blocks model hosts unless `STRATA_E2E_NETWORK=1`, runs one flow file, and exits non-zero on a thrown error, a failed check, an uncaught page error, or a console error other than expected offline noise. |
 | `test/e2e/lib.cjs` | Shared settings (`OUT`, `NETWORK`, `FIXTURES`, the offline-noise pattern) and `checker(errs, tag)`, the assertion helper flows use. |
-| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
+| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `layerstyles.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
 | `test/e2e/pk.cjs` | Start check for a packaged build. Run by hand: `node test/e2e/pk.cjs [path-to-exe]`. Not part of `test:e2e`. |
 | `test/fixtures/images/` | Public-domain and CC0 sample photos from scikit-image used by the Neural Filters flow. Licences in its README. |
 | `.github/workflows/ci.yml` | Runs `npm test` and `npm run test:e2e` on Ubuntu (under xvfb) and Windows for every pull request into `main` and every push to `main`. Uploads screenshots when a run fails. |
@@ -171,6 +175,8 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 **A tool.** `registerTool({...})` in the matching `tools/` file, an icon in `icons.js`, a toolbar group entry in `ui/toolbar.js`, and options in `ui/optionsbar.js`. Paint-like tools must go through `resolveTarget` and `Surface` so masks, locks and selections are honoured.
 
 **A layer property.** Add the field to `Layer`, include it in `snapLayer`/`restoreLayer` (history), `layerSig` (render cache), `cloneLayer` in `commands/shared.js`, and PSD read/write in `doc/io.js`. Missing any one of these produces undo or save bugs.
+
+**A layer effect option.** Add it to the effect's defaults in `engine/fx.js` (`normalizeEffects` fills it in for older styles), use it in the effect's mask function, add a control in `ui/dialogs/layerstyle.js`, map it in `readEffects`/`writeEffects` in `doc/io.js`, and add a check to `test/engine/fx.test.mjs`. History, copy/paste and the render cache pick it up because the whole style is stored as JSON.
 
 **A panel.** Create `ui/panels/<name>.js` exporting `<name>Panel(body)`, mount it in a group in `initPanels` (`ui/panels/index.js`), and add it to the Window menu in `commands/menus.js`.
 

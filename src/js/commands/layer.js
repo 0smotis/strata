@@ -7,7 +7,8 @@ import { Layer } from '../doc/document.js';
 import { featherCanvas, combineSel } from '../doc/selection.js';
 import { rasterizeLayer } from '../tools/base.js';
 import { colorPickerDialog } from '../ui/dialogs/colorpicker.js';
-import { layerStyleDialog } from '../ui/dialogs/layerstyle.js';
+import { layerStyleDialog, globalLightDialog } from '../ui/dialogs/layerstyle.js';
+import { normalizeEffects, hasEnabledEffects, scaleEffects } from '../engine/fx.js';
 import { defaultParams } from '../engine/adjust.js';
 import { adjName } from '../ui/adjui.js';
 
@@ -59,10 +60,68 @@ defineCommands({
   loadLayerSelection: { enabled: hasLayer, run: (id, mode = 'new') => { const d = D(), L = id ? d.find(id) : d.active; const c = d.renderLayerAlone(L, false); const s = createCanvas(d.width, d.height), g = ctx2d(s); g.drawImage(c, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff'; g.fillRect(0, 0, d.width, d.height); d.setSelection(combineSel(d, s, mode)); d.commit('Load Selection', 'marqueeRect'); } },
   toggleClip: { enabled: hasLayer, run: () => { const d = D(), L = d.active, p = d.parentList(L.id); if (!L.clipped && p.index === 0) { toast('There is no layer below to clip to.', 'err'); return; } L.clipped = !L.clipped; L.touch(); d.commit(L.clipped ? 'Create Clipping Mask' : 'Release Clipping Mask', 'layers'); } },
   layerStyle: { enabled: () => { const L = D()?.active; return !!L && !L.locks.background && L.kind !== 'adjustment'; }, run: (k) => { const d = D(), L = d.active; if (L.locks.background) { toast('Convert the Background to a layer to add layer styles.', 'err'); return; } layerStyleDialog(d, L, k || 'blending'); } },
-  copyStyle: { enabled: () => !!D()?.active?.effects, run: () => { app.styleClip = JSON.parse(JSON.stringify(D().active.effects)); } },
-  pasteStyle: { enabled: () => !!app.styleClip && hasLayer(), run: () => { const d = D(); for (const id of d.selectedIds) { const L = d.find(id); if (L && !L.locks.background) { L.effects = JSON.parse(JSON.stringify(app.styleClip)); L.touch(); } } d.commit('Paste Layer Style', 'fx'); } },
-  clearStyle: { enabled: () => !!D()?.active?.effects, run: () => { const d = D(); d.active.effects = null; d.active.touch(); d.commit('Clear Layer Style', 'fx'); } },
-  rasterizeStyle: { enabled: () => !!D()?.active?.effects, run: () => { const d = D(), L = d.active, n = mergeInto(d, [L], L.name); n.opacity = L.opacity; n.blend = L.blend; const p = d.parentList(L.id); p.list[p.index] = n; d.setActive(n.id); d.commit('Rasterize Layer Style', 'raster'); } },
+  copyStyle: {
+    enabled: () => hasEnabledEffects(D()?.active?.effects) || !!D()?.active?.blendOpts,
+    run: () => {
+      const L = D().active;
+      app.styleClip = { effects: L.effects ? JSON.parse(JSON.stringify(L.effects)) : null, blendOpts: L.blendOpts ? JSON.parse(JSON.stringify(L.blendOpts)) : null, fillOpacity: L.fillOpacity, blend: L.blend, opacity: L.opacity };
+    },
+  },
+  pasteStyle: {
+    enabled: () => !!app.styleClip && hasLayer(),
+    run: () => {
+      const d = D(), clip = app.styleClip;
+      // older clipboard entries held only the effects object
+      const c = clip.effects !== undefined || clip.blendOpts !== undefined ? clip : { effects: clip };
+      for (const id of d.selectedIds) {
+        const L = d.find(id);
+        if (!L || L.locks.background || L.kind === 'adjustment') continue;
+        L.effects = c.effects ? normalizeEffects(c.effects) : null;
+        L.blendOpts = c.blendOpts ? JSON.parse(JSON.stringify(c.blendOpts)) : null;
+        if (c.fillOpacity != null) L.fillOpacity = c.fillOpacity;
+        if (c.blend && !(c.blend === 'passThrough' && L.kind !== 'group')) L.blend = c.blend;
+        if (c.opacity != null) L.opacity = c.opacity;
+        L.touch();
+      }
+      d.commit('Paste Layer Style', 'fx');
+    },
+  },
+  clearStyle: {
+    enabled: () => !!D()?.active?.effects || !!D()?.active?.blendOpts,
+    run: () => {
+      const d = D();
+      for (const id of d.selectedIds) {
+        const L = d.find(id);
+        if (!L) continue;
+        L.effects = null;
+        L.blendOpts = null;
+        L.fillOpacity = 1;
+        if (L.kind !== 'group') L.blend = 'normal';
+        L.touch();
+      }
+      d.commit('Clear Layer Style', 'fx');
+    },
+  },
+  globalLight: { enabled: hasDoc, run: () => globalLightDialog(D()) },
+  hideAllEffects: {
+    enabled: () => D()?.all().some((l) => hasEnabledEffects(l.effects) && !l.effects.hidden),
+    run: () => { const d = D(); for (const l of d.all()) if (l.effects) { l.effects.hidden = true; l.touch(); } d.commit('Hide All Effects', 'fx'); },
+  },
+  showAllEffects: {
+    enabled: () => D()?.all().some((l) => l.effects?.hidden),
+    run: () => { const d = D(); for (const l of d.all()) if (l.effects) { delete l.effects.hidden; l.touch(); } d.commit('Show All Effects', 'fx'); },
+  },
+  scaleEffects: {
+    enabled: () => hasEnabledEffects(D()?.active?.effects),
+    run: async (pct) => {
+      const d = D();
+      if (pct == null) pct = await numPrompt('Scale:', 100, 1, 1000, '%');
+      if (pct == null) return;
+      for (const id of d.selectedIds) { const L = d.find(id); if (L?.effects) { L.effects = scaleEffects(L.effects, pct); L.touch(); } }
+      d.commit('Scale Effects', 'fx');
+    },
+  },
+  rasterizeStyle: { enabled: () => hasEnabledEffects(D()?.active?.effects), run: () => { const d = D(), L = d.active, n = mergeInto(d, [L], L.name); n.opacity = L.opacity; n.blend = L.blend; const p = d.parentList(L.id); p.list[p.index] = n; d.setActive(n.id); d.commit('Rasterize Layer Style', 'raster'); } },
   rasterize: { enabled: () => D()?.active?.isVector, run: () => { const d = D(); rasterizeLayer(d, d.active); d.commit('Rasterize Layer', 'raster'); } },
   arrange: { enabled: hasLayer, run: (dir) => {
     const d = D(), L = d.active, p = d.parentList(L.id), list = p.list, i = p.index;

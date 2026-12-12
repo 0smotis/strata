@@ -54,7 +54,7 @@ defineCommands({
   } },
   cropToSelection: { enabled: hasSel, run: () => { const d = D(), b = d.selBounds || alphaBounds(d.selection); cropDocument(d, b, true); d.setSelection(null); fitOnScreen(d); } },
   trim: { enabled: hasDoc, run: () => { const d = D(); const b = alphaBounds(d.render(true), 0); if (!b) return; cropDocument(d, b, true); fitOnScreen(d); } },
-  duplicateDoc: { enabled: hasDoc, run: () => { const d = D(), n = new Document(d.width, d.height, { name: d.name.replace(/\.[^.]+$/, '') + ' copy', resolution: d.resolution }); n.layers = d.layers.map(l => cloneLayer(d, l)); n.layers.forEach(l => l.name = l.name.replace(/ copy$/, '')); if (d.layers[0]?.locks.background) n.layers[0].locks = { ...d.layers[0].locks }; n.activeId = n.layers[n.layers.length - 1]?.id; n.commit('Duplicate', 'new'); addDoc(n); } },
+  duplicateDoc: { enabled: hasDoc, run: () => { const d = D(), n = new Document(d.width, d.height, { name: d.name.replace(/\.[^.]+$/, '') + ' copy', resolution: d.resolution, globalLight: { ...d.globalLight } }); n.layers = d.layers.map(l => cloneLayer(d, l)); n.layers.forEach(l => l.name = l.name.replace(/ copy$/, '')); if (d.layers[0]?.locks.background) n.layers[0].locks = { ...d.layers[0].locks }; n.activeId = n.layers[n.layers.length - 1]?.id; n.commit('Duplicate', 'new'); addDoc(n); } },
   removeBackground: { enabled: hasLayer, run: async () => {
     const d = D(), L = d.active;
     if (!(L.kind === 'pixel' || L.isVector)) { toast('Select a pixel layer to remove its background.', 'err'); return; }

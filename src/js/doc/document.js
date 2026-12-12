@@ -4,6 +4,7 @@ import { nativeOp, blendPixels } from './blend.js';
 import { applyAdjustment, defaultParams } from '../engine/adjust.js';
 import { renderGradient, resolveStops } from './gradient.js';
 import { buildPath2D, pathBounds } from './paths.js';
+import { defaultEffects, effectsActive, effectReach, computeLayerEffects, blendIfWeights, blendIfActive, channelsRestricted, DEFAULT_GLOBAL_LIGHT } from '../engine/fx.js';
 export const smartFilterHooks = { run: null };
 export const renderPost = { fn: null };
 
@@ -18,14 +19,8 @@ function tmp(w, h) {
 }
 function release(...cs) { for (const c of cs) if (c && pool.length < 12) pool.push(c); }
 
-export const DEFAULT_EFFECTS = () => ({
-  dropShadow: { enabled: false, color: '#000000', opacity: 75, angle: 120, distance: 8, spread: 0, size: 10, blend: 'multiply' },
-  innerShadow: { enabled: false, color: '#000000', opacity: 75, angle: 120, distance: 5, size: 5, blend: 'multiply' },
-  outerGlow: { enabled: false, color: '#ffffbe', opacity: 75, size: 10, spread: 0, blend: 'screen' },
-  stroke: { enabled: false, color: '#ff0000', opacity: 100, size: 3, position: 'outside', blend: 'normal' },
-  colorOverlay: { enabled: false, color: '#ff0000', opacity: 100, blend: 'normal' },
-  gradientOverlay: { enabled: false, stops: [{ pos: 0, color: '#000000' }, { pos: 1, color: '#ffffff' }], angle: 90, opacity: 100, blend: 'normal' },
-});
+// A full style with every effect switched off (see engine/fx.js for the model).
+export const DEFAULT_EFFECTS = defaultEffects;
 
 // ---------- Layer ----------
 export class Layer {
@@ -40,7 +35,8 @@ export class Layer {
     this.locks = { pixels: false, position: false, transparency: false, all: false, ...(props.locks || {}) };
     this.clipped = props.clipped || false;
     this.colorTag = props.colorTag || null;
-    this.effects = props.effects || null;
+    this.effects = props.effects || null; // layer style, see engine/fx.js
+    this.blendOpts = props.blendOpts || null; // Blending Options beyond mode/opacity/fill: Blend If, knockout, channels, advanced
     this.canvas = props.canvas || null; // raster cache (pixel = data; vector = render cache)
     this.x = props.x || 0; this.y = props.y || 0;
     this.mask = props.mask || null; // {canvas (white+alpha), x, y, def: 0|255, enabled, linked}
@@ -193,24 +189,6 @@ export function refreshVector(L, doc) {
 }
 const vsig = (L, doc) => L.kind === 'smart' ? JSON.stringify([L.tx, L.smart.ver, L.smartFilters, L.smartFiltersVisible, L.filterMask ? L.maskRev + ':' + (L.filterMaskRev || 0) : 0]) : JSON.stringify([L.data, L.tx, L.kind === 'fill' ? [doc.width, doc.height] : 0]);
 
-// ---------- effect helpers ----------
-function silhouette(src, color, spread = 0) {
-  const c = tmp(src.width, src.height), g = ctx2d(c);
-  if (spread > 0) {
-    const n = Math.min(48, Math.max(8, Math.ceil(spread * 2.5)));
-    for (let r = spread; r > 0; r -= Math.max(1, spread / 3)) for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; g.drawImage(src, Math.cos(a) * r, Math.sin(a) * r); }
-  }
-  g.drawImage(src, 0, 0);
-  g.globalCompositeOperation = 'source-in'; g.fillStyle = color; g.fillRect(0, 0, c.width, c.height);
-  return c;
-}
-function blurred(src, r) {
-  if (r <= 0.3) return src;
-  const c = tmp(src.width, src.height), g = ctx2d(c);
-  g.filter = `blur(${r}px)`; g.drawImage(src, 0, 0); g.filter = 'none';
-  return c;
-}
-
 // ---------- Document ----------
 export class Document extends Emitter {
   constructor(w, h, opts = {}) {
@@ -237,6 +215,8 @@ export class Document extends Emitter {
     this.quickMask = false;
     this.channelView = 'rgb';
     this.paths = []; this.activePathId = null; this.mode = 'rgb'; this.frames = null;
+    this.globalLight = opts.globalLight || DEFAULT_GLOBAL_LIGHT();
+    this._fxCache = new Map();
   }
 
   // ----- tree helpers -----
@@ -311,7 +291,7 @@ export class Document extends Emitter {
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
     g.clearRect(0, 0, W, H);
     this._sigParts = [];
-    this.renderList(this.layers, this.composite, '');
+    this.renderList(this.layers, this.composite, '', this.knockoutContext());
     if (renderPost.fn) renderPost.fn(this, this.composite);
     this.renderDirty = false;
     // drop stale adjustment cache entries
@@ -326,8 +306,17 @@ export class Document extends Emitter {
     return s;
   }
 
-  renderList(list, target, sigPrefix) {
+  // Knockout needs what was beneath at two points: the start of the enclosing
+  // group (shallow) and just above the Background layer (deep).
+  knockoutContext() {
+    const deepWanted = this.all().some((l) => l.blendOpts?.knockout === 'deep');
+    return { deepWanted, deep: null };
+  }
+
+  renderList(list, target, sigPrefix, kctx = { deepWanted: false, deep: null }) {
     const W = this.width, H = this.height;
+    const wantsKnock = list.some((l) => l.visible && l.blendOpts && l.blendOpts.knockout && l.blendOpts.knockout !== 'none');
+    const groupBackdrop = wantsKnock ? cloneCanvas(target) : null;
     let clipBase = null, clipBaseVisible = true;
     let sig = sigPrefix;
     for (let i = 0; i < list.length; i++) {
@@ -362,71 +351,159 @@ export class Document extends Emitter {
 
       let T;
       if (L.kind === 'group') {
-        if (L.blend === 'passThrough' && L.opacity >= 1 && !L.mask && !clipTo && !isBaseNext) {
-          this.renderList(L.children, target, sig + '>');
+        if (L.blend === 'passThrough' && L.opacity >= 1 && !L.mask && !clipTo && !isBaseNext && !effectsActive(L.effects) && !L.blendOpts) {
+          this.renderList(L.children, target, sig + '>', kctx);
           sig += '|' + lsig; continue;
         }
         T = tmp(W, H);
-        this.renderList(L.children, T, sig + '>' + L.id);
+        this.renderList(L.children, T, sig + '>' + L.id, { deepWanted: kctx.deepWanted, deep: null });
       } else {
         const ct = this.layerContent(L);
         if (!ct.canvas) { sig += '|' + lsig; continue; }
         T = tmp(W, H);
         ctx2d(T).drawImage(ct.canvas, ct.x, ct.y);
       }
+      const fx = effectsActive(L.effects) ? L.effects : null;
+      const bo = L.blendOpts;
       const tg = ctx2d(T);
-      if (L.mask && L.mask.enabled !== false) { tg.globalCompositeOperation = 'destination-in'; const m = this.maskAlpha(L, W, H); tg.drawImage(m, 0, 0); release(m); tg.globalCompositeOperation = 'source-over'; }
-      if (L.vmask && L.vmask.enabled !== false) { tg.globalCompositeOperation = 'destination-in'; const m = this.vmaskAlpha(L, W, H); tg.drawImage(m, 0, 0); release(m); tg.globalCompositeOperation = 'source-over'; }
+      const hideM = !!(fx && bo?.maskHidesEffects && L.mask && L.mask.enabled !== false);
+      const hideV = !!(fx && bo?.vmaskHidesEffects && L.vmask && L.vmask.enabled !== false);
+      // With "Layer Mask Hides Effects" the effects follow the unmasked shape and the mask then cuts them.
+      let fxSrc = T, fxClip = null;
+      if (hideM || hideV) { fxSrc = tmp(W, H); ctx2d(fxSrc).drawImage(T, 0, 0); fxClip = tmp(W, H); const fg = ctx2d(fxClip); fg.fillStyle = '#fff'; fg.fillRect(0, 0, W, H); fg.globalCompositeOperation = 'destination-in'; }
+      if (L.mask && L.mask.enabled !== false) {
+        const m = this.maskAlpha(L, W, H);
+        tg.globalCompositeOperation = 'destination-in'; tg.drawImage(m, 0, 0); tg.globalCompositeOperation = 'source-over';
+        if (fxSrc !== T) { const g2 = ctx2d(hideM ? fxClip : fxSrc); const prev = g2.globalCompositeOperation; g2.globalCompositeOperation = 'destination-in'; g2.drawImage(m, 0, 0); g2.globalCompositeOperation = prev; }
+        release(m);
+      }
+      if (L.vmask && L.vmask.enabled !== false) {
+        const m = this.vmaskAlpha(L, W, H);
+        tg.globalCompositeOperation = 'destination-in'; tg.drawImage(m, 0, 0); tg.globalCompositeOperation = 'source-over';
+        if (fxSrc !== T) { const g2 = ctx2d(hideV ? fxClip : fxSrc); const prev = g2.globalCompositeOperation; g2.globalCompositeOperation = 'destination-in'; g2.drawImage(m, 0, 0); g2.globalCompositeOperation = prev; }
+        release(m);
+      }
+      const shapeOnly = (c) => {
+        const g2 = ctx2d(c);
+        if (L.artboard) { g2.globalCompositeOperation = 'destination-in'; g2.fillRect(L.artboard.x, L.artboard.y, L.artboard.w, L.artboard.h); g2.globalCompositeOperation = 'source-over'; }
+        if (clipTo) { g2.globalCompositeOperation = 'destination-in'; g2.drawImage(clipTo, 0, 0); g2.globalCompositeOperation = 'source-over'; }
+      };
+      if (fxSrc !== T) shapeOnly(fxSrc);
       if (L.artboard) { tg.globalCompositeOperation = 'destination-in'; tg.fillRect(L.artboard.x, L.artboard.y, L.artboard.w, L.artboard.h); tg.globalCompositeOperation = 'destination-over'; if (L.artboard.bg && L.artboard.bg !== 'transparent') { tg.fillStyle = L.artboard.bg; tg.fillRect(L.artboard.x, L.artboard.y, L.artboard.w, L.artboard.h); } tg.globalCompositeOperation = 'source-over'; }
       if (clipTo) { tg.globalCompositeOperation = 'destination-in'; tg.drawImage(clipTo, 0, 0); tg.globalCompositeOperation = 'source-over'; }
       if (isBaseNext) { clipBase = tmp(W, H); ctx2d(clipBase).drawImage(T, 0, 0); }
 
-      const fx = L.effects;
       const op = L.opacity;
+      const fill = L.kind === 'group' ? 1 : L.fillOpacity;
+      const mode = L.blend === 'passThrough' ? 'normal' : L.blend;
+      let E = null;
       if (fx) {
-        const ds = fx.dropShadow, og = fx.outerGlow, st = fx.stroke;
-        if (ds?.enabled) {
-          const a = ds.angle * Math.PI / 180;
-          const s = silhouette(T, ds.color, ds.size * (ds.spread || 0) / 100); const b = blurred(s, ds.size / 2);
-          const sh = tmp(W, H); ctx2d(sh).drawImage(b, -Math.cos(a) * ds.distance, Math.sin(a) * ds.distance);
-          this.drawBlended(target, sh, ds.blend, op * ds.opacity / 100); release(s, sh); if (b !== s) release(b);
-        }
-        if (og?.enabled) {
-          const s = silhouette(T, og.color, og.size * (og.spread || 0) / 100); const b = blurred(s, og.size / 2);
-          this.drawBlended(target, b, og.blend, op * og.opacity / 100); release(s); if (b !== s) release(b);
-        }
-        if (st?.enabled && st.position !== 'inside') {
-          const s = silhouette(T, st.color, st.position === 'center' ? st.size / 2 : st.size);
-          this.drawBlended(target, s, st.blend || 'normal', op * st.opacity / 100); release(s);
-        }
+        const content = L.kind === 'group' ? null : this.layerContent(L);
+        E = this.layerEffects(L, fxSrc, fxClip, content, (L.clipped ? sig : '') + '#' + lsig + (L.artboard ? JSON.stringify(L.artboard) : ''));
       }
-      // Layer body (fill opacity)
-      this.drawBlended(target, T, L.blend === 'passThrough' ? 'normal' : L.blend, op * (L.kind === 'group' ? 1 : L.fillOpacity));
-      if (fx) {
-        const co = fx.colorOverlay, go = fx.gradientOverlay, is = fx.innerShadow, st = fx.stroke;
-        if (go?.enabled) {
-          const gc = tmp(W, H), gg = ctx2d(gc); const a = go.angle * Math.PI / 180, cx = W / 2, cy = H / 2, len = (Math.abs(Math.cos(a)) * W + Math.abs(Math.sin(a)) * H) / 2;
-          renderGradient(gg, W, H, { x: cx - Math.cos(a) * len, y: cy + Math.sin(a) * len }, { x: cx + Math.cos(a) * len, y: cy - Math.sin(a) * len }, resolveStops(go.stops, '#000', '#fff'), 'linear');
-          gg.globalCompositeOperation = 'destination-in'; gg.drawImage(T, 0, 0);
-          this.drawBlended(target, gc, go.blend, op * go.opacity / 100); release(gc);
-        }
-        if (co?.enabled) { const s = silhouette(T, co.color); ctx2d(s).globalCompositeOperation = 'destination-in'; ctx2d(s).drawImage(T, 0, 0); this.drawBlended(target, s, co.blend, op * co.opacity / 100); release(s); }
-        if (is?.enabled) {
-          const a = is.angle * Math.PI / 180, inv = tmp(W, H), ig = ctx2d(inv);
-          ig.fillStyle = is.color; ig.fillRect(0, 0, W, H); ig.globalCompositeOperation = 'destination-out'; ig.drawImage(T, -Math.cos(a) * is.distance, Math.sin(a) * is.distance);
-          const b = blurred(inv, is.size / 2); const r = tmp(W, H), rg = ctx2d(r); rg.drawImage(b, 0, 0); rg.globalCompositeOperation = 'destination-in'; rg.drawImage(T, 0, 0);
-          this.drawBlended(target, r, is.blend, op * is.opacity / 100); release(inv, r); if (b !== inv) release(b);
-        }
-        if (st?.enabled && st.position === 'inside') {
-          const inv = tmp(W, H), ig = ctx2d(inv); ig.fillStyle = '#000'; ig.fillRect(0, 0, W, H); ig.globalCompositeOperation = 'destination-out'; ig.drawImage(T, 0, 0);
-          const s = silhouette(inv, st.color, st.size); const sg = ctx2d(s); sg.globalCompositeOperation = 'destination-in'; sg.drawImage(T, 0, 0);
-          this.drawBlended(target, s, 'normal', op * st.opacity / 100); release(inv, s);
-        }
+      if (E) for (const e of E.below) this.drawBlendedAt(target, e.canvas, E.x, E.y, e.blend, op * e.opacity);
+      // Knockout: the layer's shape shows what was beneath its group (shallow) or the Background (deep).
+      if (bo && bo.knockout && bo.knockout !== 'none') {
+        const back = bo.knockout === 'deep' ? kctx.deep : groupBackdrop;
+        const g = ctx2d(target);
+        g.globalCompositeOperation = 'destination-out'; g.drawImage(T, 0, 0);
+        if (back) { const k = tmp(W, H), kg = ctx2d(k); kg.drawImage(back, 0, 0); kg.globalCompositeOperation = 'destination-in'; kg.drawImage(T, 0, 0); g.globalCompositeOperation = 'lighter'; g.drawImage(k, 0, 0); release(k); }
+        g.globalCompositeOperation = 'source-over';
       }
+      // Layer body, with interior effects folded in when "Blend Interior Effects as Group" is on.
+      let body = T;
+      if (E && bo?.interiorAsGroup && E.interior.length) {
+        body = tmp(W, H); ctx2d(body).drawImage(T, 0, 0);
+        for (const e of E.interior) this.drawBlendedAt(body, e.canvas, E.x, E.y, e.blend, e.opacity);
+      }
+      this.drawBody(target, body, T, mode, op * fill, bo);
+      if (body !== T) release(body);
+      if (E) {
+        if (!bo?.interiorAsGroup) for (const e of E.interior) this.drawBlendedAt(target, e.canvas, E.x, E.y, e.blend, op * e.opacity);
+        for (const e of E.above) this.drawBlendedAt(target, e.canvas, E.x, E.y, e.blend, op * e.opacity);
+      }
+      if (fxSrc !== T) release(fxSrc);
+      if (fxClip) release(fxClip);
+      if (kctx.deepWanted && !kctx.deep && list === this.layers && i === 0 && L.locks?.background) kctx.deep = cloneCanvas(target);
       release(T);
       sig += '|' + lsig;
     }
     if (clipBase) release(clipBase);
+  }
+
+  // Effect layers for L, cached until the layer, its style or the global light change.
+  layerEffects(L, src, clip, content, key) {
+    const W = this.width, H = this.height;
+    const reach = effectReach(L.effects);
+    let x0 = 0, y0 = 0, x1 = W, y1 = H;
+    if (content && content.canvas) {
+      x0 = Math.floor(content.x) - reach; y0 = Math.floor(content.y) - reach;
+      x1 = Math.ceil(content.x + content.canvas.width) + reach; y1 = Math.ceil(content.y + content.canvas.height) + reach;
+    }
+    x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(W, x1); y1 = Math.min(H, y1);
+    if (x1 <= x0 || y1 <= y0) return null;
+    const rw = x1 - x0, rh = y1 - y0;
+    const fullKey = key + JSON.stringify(L.effects) + JSON.stringify(L.blendOpts) + JSON.stringify(this.globalLight) + [x0, y0, rw, rh, W, H].join(',');
+    const hit = this._fxCache.get(L.id);
+    if (hit && hit.key === fullKey) return hit.value;
+    const img = ctx2d(src).getImageData(x0, y0, rw, rh);
+    let lb = alphaBounds(src);
+    const layerRect = lb ? { x: lb.x - x0, y: lb.y - y0, w: lb.w, h: lb.h } : { x: -x0, y: -y0, w: W, h: H };
+    const res = computeLayerEffects(img, L.effects, {
+      globalLight: this.globalLight, ox: x0, oy: y0, layerRect, docRect: { x: -x0, y: -y0, w: W, h: H },
+      transparencyShapes: L.blendOpts ? L.blendOpts.transparencyShapes !== false : true,
+    });
+    const clipData = clip ? ctx2d(clip).getImageData(x0, y0, rw, rh).data : null;
+    const toCanvas = (e) => {
+      if (clipData) { const d = e.image.data; for (let i = 3; i < d.length; i += 4) d[i] = d[i] * clipData[i] / 255; }
+      const c = createCanvas(rw, rh); ctx2d(c).putImageData(new ImageData(e.image.data, rw, rh), 0, 0);
+      return { kind: e.kind, canvas: c, blend: e.blend, opacity: e.opacity };
+    };
+    const value = { x: x0, y: y0, below: res.below.map(toCanvas), interior: res.interior.map(toCanvas), above: res.above.map(toCanvas), missing: res.missing };
+    this._fxCache.set(L.id, { key: fullKey, value });
+    if (this._fxCache.size > 64) this._fxCache.delete(this._fxCache.keys().next().value);
+    return value;
+  }
+
+  // Draw the layer body, honouring Blend If and the R/G/B channel checkboxes.
+  drawBody(target, body, shape, mode, opacity, bo) {
+    const useIf = blendIfActive(bo), useCh = channelsRestricted(bo);
+    if (!useIf && !useCh) { this.drawBlended(target, body, mode, opacity); return; }
+    const b = alphaBounds(body);
+    if (!b) return;
+    const g = ctx2d(target);
+    const before = g.getImageData(b.x, b.y, b.w, b.h);
+    let src = body;
+    if (useIf) {
+      const sImg = ctx2d(shape).getImageData(b.x, b.y, b.w, b.h);
+      const wts = blendIfWeights(sImg, before, bo.blendIf);
+      const bImg = ctx2d(body).getImageData(b.x, b.y, b.w, b.h), d = bImg.data;
+      for (let i = 0, j = 3; i < wts.length; i++, j += 4) d[j] = d[j] * wts[i];
+      src = tmp(this.width, this.height); ctx2d(src).putImageData(bImg, b.x, b.y);
+    }
+    this.drawBlended(target, src, mode, opacity);
+    if (src !== body) release(src);
+    if (useCh) {
+      const after = g.getImageData(b.x, b.y, b.w, b.h), a = after.data, p = before.data;
+      const keep = [bo.channels.r === false, bo.channels.g === false, bo.channels.b === false];
+      for (let i = 0; i < a.length; i += 4) {
+        // a switched-off channel keeps what was beneath; where nothing was beneath it stays black, as in Photoshop
+        for (let c = 0; c < 3; c++) if (keep[c]) a[i + c] = p[i + 3] ? p[i + c] : 0;
+      }
+      g.putImageData(after, b.x, b.y);
+    }
+  }
+
+  // drawBlended for a canvas smaller than the target, placed at (x, y).
+  drawBlendedAt(target, src, x, y, mode, opacity) {
+    if (opacity <= 0) return;
+    const g = ctx2d(target);
+    const op = nativeOp(mode);
+    if (op) { g.globalAlpha = clamp(opacity, 0, 1); g.globalCompositeOperation = op; g.drawImage(src, x, y); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; return; }
+    const w = src.width, h = src.height;
+    const dst = g.getImageData(x, y, w, h), s = ctx2d(src).getImageData(0, 0, w, h);
+    blendPixels(dst, s, mode, opacity);
+    g.putImageData(dst, x, y);
   }
 
   drawBlended(target, src, mode, opacity) {
@@ -446,7 +523,7 @@ export class Document extends Emitter {
     const saveP = this.preview; this.preview = saveP && saveP.layerId === L.id ? saveP : null;
     const clone = Object.assign(Object.create(Object.getPrototypeOf(L)), L, { clipped: false, visible: true, effects: withEffects ? L.effects : null, opacity: 1 });
     if (clone.blend === 'passThrough') clone.blend = 'normal';
-    this.renderList([clone], c, 'alone');
+    this.renderList([clone], c, 'alone', this.knockoutContext());
     this.preview = saveP;
     return c;
   }
@@ -455,7 +532,7 @@ export class Document extends Emitter {
   flatten(filter) {
     const c = createCanvas(this.width, this.height);
     const pick = (list) => list.filter(l => !filter || filter(l)).map(l => l.children ? Object.assign(Object.create(Object.getPrototypeOf(l)), l, { children: pick(l.children) }) : l);
-    this.renderList(pick(this.layers), c, 'flat' + Math.random());
+    this.renderList(pick(this.layers), c, 'flat' + Math.random(), this.knockoutContext());
     return c;
   }
 
@@ -481,7 +558,7 @@ export class Document extends Emitter {
   // ----- history -----
   snapLayer(L) {
     const s = { id: L.id, kind: L.kind, name: L.name, visible: L.visible, opacity: L.opacity, fillOpacity: L.fillOpacity, blend: L.blend, locks: { ...L.locks }, clipped: L.clipped,
-      colorTag: L.colorTag, effects: L.effects ? JSON.parse(JSON.stringify(L.effects)) : null, x: L.x, y: L.y, rev: L.rev, maskRev: L.maskRev, collapsed: L.collapsed,
+      colorTag: L.colorTag, effects: L.effects ? JSON.parse(JSON.stringify(L.effects)) : null, blendOpts: L.blendOpts ? JSON.parse(JSON.stringify(L.blendOpts)) : null, x: L.x, y: L.y, rev: L.rev, maskRev: L.maskRev, collapsed: L.collapsed,
       data: L.data ? JSON.parse(JSON.stringify(L.data)) : null, tx: [...L.tx], generative: L.generative, vmask: L.vmask ? JSON.parse(JSON.stringify(L.vmask)) : null,
       smart: L.smart ? { doc: L.smart.doc, cacheKey: this.cacheBitmap('smart:' + L.id + ':' + L.smart.ver, L.smart.cache), ver: L.smart.ver, name: L.smart.name, linkedPath: L.smart.linkedPath } : null,
       smartFilters: L.smartFilters ? JSON.parse(JSON.stringify(L.smartFilters)) : null, smartFiltersVisible: L.smartFiltersVisible, artboard: L.artboard ? { ...L.artboard } : null,
@@ -501,7 +578,7 @@ export class Document extends Emitter {
   }
   restoreLayer(s) {
     const L = new Layer(s.kind, { ...s, children: s.children ? s.children.map(c => this.restoreLayer(c)) : null, canvas: null, mask: null,
-      data: s.data ? JSON.parse(JSON.stringify(s.data)) : null, effects: s.effects ? JSON.parse(JSON.stringify(s.effects)) : null, locks: { ...s.locks }, tx: [...s.tx] });
+      data: s.data ? JSON.parse(JSON.stringify(s.data)) : null, effects: s.effects ? JSON.parse(JSON.stringify(s.effects)) : null, blendOpts: s.blendOpts ? JSON.parse(JSON.stringify(s.blendOpts)) : null, locks: { ...s.locks }, tx: [...s.tx] });
     L.rev = s.rev; L.maskRev = s.maskRev; L.v = Math.floor(Math.random() * 1e9);
     if (s.bitmap) L.canvas = cloneCanvas(this.bitmapCache.get(s.bitmap));
     if (s.smart) L.smart = { doc: s.smart.doc, cache: this.bitmapCache.get(s.smart.cacheKey), ver: s.smart.ver, name: s.smart.name, linkedPath: s.smart.linkedPath };
@@ -515,7 +592,7 @@ export class Document extends Emitter {
   }
   cacheBitmap(key, canvas) { if (!this.bitmapCache.has(key)) this.bitmapCache.set(key, cloneCanvas(canvas)); return key; }
   snapshot(name, icon) {
-    const snap = { name, icon, w: this.width, h: this.height, layers: this.layers.map(l => this.snapLayer(l)), activeId: this.activeId, guides: [...this.guides], paths: JSON.parse(JSON.stringify(this.paths || [])), activePathId: this.activePathId, mode: this.mode, frames: this.frames ? JSON.parse(JSON.stringify(this.frames)) : null };
+    const snap = { name, icon, w: this.width, h: this.height, layers: this.layers.map(l => this.snapLayer(l)), activeId: this.activeId, guides: [...this.guides], paths: JSON.parse(JSON.stringify(this.paths || [])), activePathId: this.activePathId, mode: this.mode, frames: this.frames ? JSON.parse(JSON.stringify(this.frames)) : null, globalLight: { ...this.globalLight } };
     if (this.selection) {
       const key = 'sel:' + this.selRev;
       if (!this.bitmapCache.has(key)) this.bitmapCache.set(key, cloneCanvas(this.selection));
@@ -549,7 +626,7 @@ export class Document extends Emitter {
     this.activeId = this.find(s.activeId) ? s.activeId : (this.layers[this.layers.length - 1]?.id || null);
     this.selectedIds = new Set(this.activeId ? [this.activeId] : []);
     this.guides = [...(s.guides || [])];
-    this.paths = JSON.parse(JSON.stringify(s.paths || [])); this.activePathId = s.activePathId; this.mode = s.mode || 'rgb'; if (s.frames) this.frames = JSON.parse(JSON.stringify(s.frames));
+    this.paths = JSON.parse(JSON.stringify(s.paths || [])); this.activePathId = s.activePathId; this.mode = s.mode || 'rgb'; if (s.frames) this.frames = JSON.parse(JSON.stringify(s.frames)); if (s.globalLight) this.globalLight = { ...s.globalLight };
     this.emit('paths');
     this.selection = s.sel ? cloneCanvas(this.bitmapCache.get(s.sel)) : null;
     this.selBounds = this.selection ? alphaBounds(this.selection) : null;
