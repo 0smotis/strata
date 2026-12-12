@@ -6,6 +6,7 @@ import { tools } from '../tools/base.js';
 import { selectEl, checkEl, numField, showMenu, colorEl } from './common.js';
 import { GRADIENT_PRESETS, gradientCSS } from '../doc/gradient.js';
 import { BLEND_MODES } from '../doc/blend.js';
+import { ART_HISTORY_STYLES, PATTERN_PRESETS } from '../engine/painttools.js';
 
 const o = (id) => app.opts[id];
 const set = (id, k, v) => { app.opts[id][k] = v; app.emit('opts', id, k); saveOpts(); };
@@ -144,6 +145,22 @@ builders.convertPoint = () => [el('span', { style: { color: 'var(--text2)' } }, 
 builders.pathSelect = () => [...pathOps(), sep(), el('span', { style: { color: 'var(--text2)' } }, 'Alt-drag duplicates a path. Delete removes it.')];
 builders.directSelect = () => [...pathOps(), sep(), el('span', { style: { color: 'var(--text2)' } }, 'Drag anchors/handles. Alt-drag a handle breaks the curve.')];
 builders.artboardTool = (id) => [lbl('Background:'), sel(id, 'bg', [['#ffffff', 'White'], ['#000000', 'Black'], ['transparent', 'Transparent']]), sep(), el('button', { class: 'btn', onclick: () => cmd('newArtboard') }, 'New Artboard…'), el('button', { class: 'btn', onclick: () => cmd('artboardFromLayers') }, 'From Layers'), el('button', { class: 'btn', onclick: () => cmd('exportArtboards') }, 'Export Artboards…')];
+// P1.2 tools
+const samplingSel = (id) => sel(id, 'sampling', [['continuous', 'Continuous'], ['once', 'Once'], ['background', 'Background Swatch']], 'Sampling:');
+const limitsSel = (id) => sel(id, 'limits', [['discontiguous', 'Discontiguous'], ['contiguous', 'Contiguous'], ['findEdges', 'Find Edges']], 'Limits:');
+const txt = (t) => el('span', { style: { color: 'var(--text2)' } }, t);
+builders.magLasso = (id) => [selModes(id), sep(), num(id, 'feather', 'Feather:', 0, 1000, 'px'), chk(id, 'antiAlias', 'Anti-alias'), sep(), num(id, 'width', 'Width:', 1, 256, 'px', 44), pct(id, 'contrast', 'Contrast:'), num(id, 'frequency', 'Frequency:', 0, 100, '', 40), sep(), ...selActions()];
+builders.bgEraser = (id) => [brushPicker(id), sep(), samplingSel(id), limitsSel(id), pct(id, 'tolerance', 'Tolerance:'), chk(id, 'protectFg', 'Protect Foreground Color')];
+builders.colorReplace = (id) => [brushPicker(id), sep(), sel(id, 'colorMode', [['hue', 'Hue'], ['saturation', 'Saturation'], ['color', 'Color'], ['luminosity', 'Luminosity']], 'Mode:'), samplingSel(id), limitsSel(id), pct(id, 'tolerance', 'Tolerance:'), chk(id, 'antiAlias', 'Anti-alias')];
+builders.patternStamp = (id) => [brushPicker(id), sep(), sel(id, 'mode', brushModes, 'Mode:'), pct(id, 'opacity', 'Opacity:'), pct(id, 'flow', 'Flow:'), sel(id, 'pattern', PATTERN_PRESETS, 'Pattern:'), chk(id, 'aligned', 'Aligned'), chk(id, 'impressionist', 'Impressionist')];
+builders.artHistoryBrush = (id) => [brushPicker(id), sep(), sel(id, 'mode', brushModes, 'Mode:'), pct(id, 'opacity', 'Opacity:'), sel(id, 'style', ART_HISTORY_STYLES.map(([v, n]) => [v, n]), 'Style:'), num(id, 'area', 'Area:', 0, 500, 'px'), pct(id, 'tolerance', 'Tolerance:')];
+builders.patchTool = (id) => {
+  const t = o(id);
+  const common = [lbl('Patch:', selectEl([['normal', 'Normal'], ['contentAware', 'Content-Aware']], t.patch, (v) => { set(id, 'patch', v); render(); })), sep()];
+  if (t.patch === 'contentAware') return [...common, num(id, 'structure', 'Structure:', 1, 7, '', 36), num(id, 'color', 'Color:', 0, 10, '', 36), chk(id, 'sampleAll', 'Sample All Layers')];
+  return [...common, seg(id, 'patchSrc', [['source', '<span style="font-size:11px;padding:0 6px">Source</span>', 'Source: replace the selection with the area you drag to'], ['destination', '<span style="font-size:11px;padding:0 6px">Destination</span>', 'Destination: copy the selection to where you drag']]), chk(id, 'transparent', 'Transparent'), num(id, 'diffusion', 'Diffusion:', 1, 7, '', 36)];
+};
+builders.contentAwareMove = (id) => [sel(id, 'camMode', [['move', 'Move'], ['extend', 'Extend']], 'Mode:'), sep(), num(id, 'structure', 'Structure:', 1, 7, '', 36), num(id, 'color', 'Color:', 0, 10, '', 36), chk(id, 'sampleAll', 'Sample All Layers'), sep(), txt('Draw a selection, then drag it')];
 builders.marqueeEllipse = builders.marqueeRect; builders.marqueeRow = (id) => [selModes(id)]; builders.marqueeCol = builders.marqueeRow; builders.polyLasso = builders.lasso; builders.burn = builders.dodge;
 
 function shapeBar(id) {

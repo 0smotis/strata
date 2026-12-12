@@ -5,7 +5,8 @@ import { registerTool, targetNow, Surface, grayOf, opt } from './base.js';
 import { toast, withBusy } from '../ui/common.js';
 import { requestDraw } from '../view/viewport.js';
 import { retouch } from '../engine/client.js';
-import { magicWand } from '../doc/selection.js';
+import { magicWand, polySel, combineSel } from '../doc/selection.js';
+import { colorMatchWeights, backgroundErase, replaceColor, artHistoryStrokes, makePattern } from '../engine/painttools.js';
 
 // ---------- brush tips ----------
 const tipCache = new Map();
@@ -560,6 +561,274 @@ registerTool(directTool({
       d[k] = clamp(l + (r - l) * (1 + amt), 0, 255); d[k + 1] = clamp(l + (gg - l) * (1 + amt), 0, 255); d[k + 2] = clamp(l + (b - l) * (1 + amt), 0, 255);
     }
     g.putImageData(id, rect.x, rect.y);
+  },
+}));
+
+// ---------- P1.2: Pattern Stamp / Art History Brush ----------
+const patternCache = new Map();
+export function patternCanvas(id) {
+  let c = patternCache.get(id);
+  if (c) return c;
+  const p = makePattern(id);
+  c = createCanvas(p.width, p.height);
+  ctx2d(c).putImageData(new ImageData(p.data, p.width, p.height), 0, 0);
+  patternCache.set(id, c);
+  return c;
+}
+registerTool(strokeTool({
+  id: 'patternStamp', label: 'Pattern Stamp Tool', icon: 'patternStamp', key: 'S', group: 'clone',
+  defaults: { ...brushOpts, hardness: 0.5, pattern: 'checker', aligned: true, impressionist: false },
+  begin(t, i) {
+    const o = opt('patternStamp');
+    const tile = patternCanvas(o.pattern);
+    const origin = o.aligned ? { x: 0, y: 0 } : { x: Math.round(i.x), y: Math.round(i.y) };
+    const tg = ctx2d(tile);
+    return bufferedStroke(t, i, {
+      sourceFn: (dg, dx0, dy0, d) => {
+        if (o.impressionist) {
+          // a blob of one pattern colour, picked near the dab, slightly jittered
+          const px = ((Math.round(dx0 + d / 2 + (Math.random() - 0.5) * d) - origin.x) % tile.width + tile.width) % tile.width;
+          const py = ((Math.round(dy0 + d / 2 + (Math.random() - 0.5) * d) - origin.y) % tile.height + tile.height) % tile.height;
+          const c = tg.getImageData(px, py, 1, 1).data;
+          dg.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
+          dg.fillRect(0, 0, d, d);
+          return;
+        }
+        const pat = dg.createPattern(tile, 'repeat');
+        pat.setTransform(new DOMMatrix([1, 0, 0, 1, origin.x - dx0, origin.y - dy0]));
+        dg.fillStyle = pat;
+        dg.fillRect(0, 0, d, d);
+      },
+      name: 'Pattern Stamp',
+    });
+  },
+}));
+
+registerTool(strokeTool({
+  id: 'artHistoryBrush', label: 'Art History Brush Tool', icon: 'artHistoryBrush', key: 'Y', group: 'historyBrush',
+  defaults: { ...brushOpts, size: 6, hardness: 1, spacing: 80, smoothing: 0, style: 'tightShort', area: 50, tolerance: 0, pressureSize: false },
+  begin(t, i) {
+    const doc = app.doc, o = opt('artHistoryBrush');
+    const target = targetNow(doc, { allowMask: false, allowSelection: false, toolName: 'art history brush' }); if (!target) return null;
+    const snap = doc.history[clamp(app.historySource ?? 0, 0, doc.history.length - 1)];
+    const find = (ls) => { for (const s of ls) { if (s.id === target.layer.id) return s; if (s.children) { const r = find(s.children); if (r) return r; } } return null; };
+    const sn = find(snap.layers);
+    if (!sn || !sn.bitmap) { toast('Could not use the art history brush because the history state does not contain a corresponding layer.', 'err'); return null; }
+    const W = doc.width, H = doc.height;
+    const sc = createCanvas(W, H); ctx2d(sc).drawImage(doc.bitmapCache.get(sn.bitmap), sn.x, sn.y);
+    const srcImg = ctx2d(sc).getImageData(0, 0, W, H);
+    const cc = createCanvas(W, H); ctx2d(cc).drawImage(target.layer.canvas, target.layer.x, target.layer.y);
+    const curImg = ctx2d(cc).getImageData(0, 0, W, H);
+    const st = bufferedStroke(t, i, { colorFn: () => '#000000', name: 'Art History Brush' });
+    if (!st) return null;
+    let seed = 1;
+    const g = ctx2d(st.S);
+    st.dab = (p) => {
+      const pr = p.pressure ?? 1;
+      const size = Math.max(1, o.size * (o.pressureSize ? pr : 1));
+      const strokes = artHistoryStrokes(srcImg, { x: p.x, y: p.y, area: o.area, size, style: o.style, tolerance: o.tolerance / 100, seed: seed++, cur: curImg });
+      g.lineCap = 'round'; g.lineJoin = 'round';
+      g.globalAlpha = (o.flow ?? 100) / 100;
+      for (const s of strokes) {
+        const [r, gg, b, a] = s.color;
+        g.strokeStyle = g.fillStyle = `rgba(${r},${gg},${b},${a / 255})`;
+        g.lineWidth = s.width;
+        if (s.points.length === 1) { g.beginPath(); g.arc(s.points[0].x - st.surf.ox, s.points[0].y - st.surf.oy, s.width / 2, 0, Math.PI * 2); g.fill(); continue; }
+        g.beginPath();
+        s.points.forEach((q, k) => (k ? g.lineTo(q.x - st.surf.ox, q.y - st.surf.oy) : g.moveTo(q.x - st.surf.ox, q.y - st.surf.oy)));
+        g.stroke();
+      }
+      g.globalAlpha = 1;
+      scheduleCompose(st.compose);
+    };
+    return st;
+  },
+}));
+
+// ---------- P1.2: Background Eraser / Color Replacement ----------
+const rgbOf = (hex) => { const c = hexToRgb(hex); return [c.r, c.g, c.b]; };
+// colour-matched dab shared by both tools; `fn(region, weights, sample)` modifies the region
+function colorDabTool(def) {
+  return directTool({
+    ...def,
+    altPick: def.altPick,
+    apply({ work, rect, ta, o, x, y, state }) {
+      const g = ctx2d(work), id = g.getImageData(rect.x, rect.y, rect.w, rect.h);
+      const hx = clamp(Math.round(x) - rect.x, 0, rect.w - 1), hy = clamp(Math.round(y) - rect.y, 0, rect.h - 1);
+      let sample;
+      if (o.sampling === 'background') sample = rgbOf(app.bg);
+      else if (o.sampling === 'once' && state.sample) sample = state.sample;
+      else {
+        const k = (hy * rect.w + hx) * 4;
+        if (id.data[k + 3] === 0 && !state.sample) return;
+        sample = id.data[k + 3] === 0 ? state.sample : [id.data[k], id.data[k + 1], id.data[k + 2]];
+        if (!state.sample) state.sample = sample;
+      }
+      const tip = new Uint8Array(rect.w * rect.h);
+      for (let k = 0; k < tip.length; k++) tip[k] = ta[k * 4 + 3];
+      const w = colorMatchWeights(id, sample, { tolerance: o.tolerance / 100, limits: o.limits, cx: hx, cy: hy, tip, protect: def.protect && o.protectFg ? rgbOf(app.fg) : null, antiAlias: o.antiAlias !== false });
+      for (let k = 0; k < w.length; k++) w[k] *= tip[k] / 255;
+      def.fn(id, w, sample, o);
+      g.putImageData(id, rect.x, rect.y);
+    },
+  });
+}
+registerTool(colorDabTool({
+  id: 'bgEraser', label: 'Background Eraser Tool', icon: 'bgEraser', key: 'E', group: 'eraser', crosshair: true, protect: true,
+  defaults: { size: 40, hardness: 1, spacing: 25, smoothing: 0, sampling: 'continuous', limits: 'contiguous', tolerance: 50, protectFg: false, pressureSize: false },
+  canStart() {
+    const L = app.doc.active;
+    if (L && L.kind === 'pixel' && L.locks.background) { L.locks.background = false; L.locks.position = false; L.name = 'Layer 0'; app.doc.emit('layers'); }
+    return true;
+  },
+  fn(id, w, sample) { backgroundErase(id, w, sample); },
+}));
+registerTool(colorDabTool({
+  id: 'colorReplace', label: 'Color Replacement Tool', icon: 'colorReplace', key: 'B', group: 'brush', crosshair: true,
+  defaults: { size: 30, hardness: 1, spacing: 25, smoothing: 0, colorMode: 'color', sampling: 'continuous', limits: 'contiguous', tolerance: 30, antiAlias: true, pressureSize: false },
+  fn(id, w, sample, o) { replaceColor(id, w, rgbOf(app.fg), o.colorMode); },
+}));
+
+// ---------- P1.2: Patch / Content-Aware Move ----------
+// Both tools draw a freehand selection (or use the current one), then move it by dragging from inside.
+function selInfo(doc) {
+  if (!doc.selection) return null;
+  const b = doc.selBounds || alphaBoundsOf(doc.selection);
+  return b && b.w > 0 && b.h > 0 ? b : null;
+}
+function alphaBoundsOf(c) {
+  const d = ctx2d(c).getImageData(0, 0, c.width, c.height).data;
+  let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+function insideSelection(doc, x, y) {
+  if (!doc.selection || x < 0 || y < 0 || x >= doc.width || y >= doc.height) return false;
+  return ctx2d(doc.selection).getImageData(Math.floor(x), Math.floor(y), 1, 1).data[3] > 127;
+}
+// mask (Uint8Array, region coords) of the selection shifted by (dx, dy)
+function selMaskIn(doc, r, ox, oy, dx, dy) {
+  const c = createCanvas(r.w, r.h);
+  ctx2d(c).drawImage(doc.selection, dx - (r.x + ox), dy - (r.y + oy));
+  const d = ctx2d(c).getImageData(0, 0, r.w, r.h).data, m = new Uint8Array(r.w * r.h);
+  for (let k = 0; k < m.length; k++) m[k] = d[k * 4 + 3];
+  return m;
+}
+
+function moveSelectionTool(def) {
+  return {
+    cursor: 'crosshair',
+    ...def,
+    down(i) {
+      const doc = app.doc;
+      const mods = i.shift || i.alt;
+      if (!mods && selInfo(doc) && insideSelection(doc, i.x, i.y)) {
+        this.drag = { x0: i.x, y0: i.y, dx: 0, dy: 0, bounds: selInfo(doc), comp: doc.render() };
+        return;
+      }
+      this.mode = i.shift && i.alt ? 'intersect' : i.shift ? 'add' : i.alt ? 'subtract' : 'new';
+      this.pts = [{ x: i.x, y: i.y }];
+    },
+    move(i) {
+      if (this.drag) { this.drag.dx = Math.round(i.x - this.drag.x0); this.drag.dy = Math.round(i.y - this.drag.y0); requestDraw(); return; }
+      if (!this.pts) return;
+      const l = this.pts[this.pts.length - 1];
+      if (Math.hypot(i.x - l.x, i.y - l.y) * app.doc.view.zoom > 1.5) this.pts.push({ x: i.x, y: i.y });
+    },
+    async up() {
+      const doc = app.doc;
+      if (this.pts) {
+        const pts = this.pts; this.pts = null;
+        if (pts.length < 3) { if (this.mode === 'new' && doc.selection) { doc.setSelection(null); doc.commit('Deselect', 'marqueeRect'); } return; }
+        doc.setSelection(combineSel(doc, polySel(doc, pts, 0, true), this.mode));
+        doc.commit(def.selName, def.icon);
+        return;
+      }
+      if (!this.drag) return;
+      const dr = this.drag; this.drag = null; requestDraw();
+      if (!dr.dx && !dr.dy) return;
+      await this.applyMove(dr.dx, dr.dy);
+    },
+    async applyMove(dx, dy) {
+      const doc = app.doc, o = opt(def.id);
+      const target = targetNow(doc, { allowMask: false, allowSelection: false, toolName: def.label.toLowerCase() }); if (!target) return;
+      const b = selInfo(doc); if (!b) return;
+      const surf = new Surface(doc, target), W = surf.canvas.width, H = surf.canvas.height;
+      const size = Math.max(b.w, b.h), pad = Math.max(32, Math.round(size * 0.75));
+      const x0 = Math.min(b.x, b.x + dx) - pad - surf.ox, y0 = Math.min(b.y, b.y + dy) - pad - surf.oy;
+      const r = clampRect({ x: x0, y: y0, w: b.w + Math.abs(dx) + pad * 2, h: b.h + Math.abs(dy) + pad * 2 }, W, H);
+      let srcC = surf.orig;
+      if (o.sampleAll) { srcC = createCanvas(W, H); ctx2d(srcC).drawImage(surf.orig, 0, 0); ctx2d(srcC).drawImage(doc.flatten(), -surf.ox, -surf.oy); }
+      const img = regionData(srcC, r);
+      const args = def.args(o, (ddx, ddy) => selMaskIn(doc, r, surf.ox, surf.oy, ddx, ddy), dx, dy);
+      try {
+        await withBusy(def.busy, async (prog) => {
+          const res = await retouch(args.op, { img: { data: img.data, width: r.w, height: r.h }, mask: args.mask, sx: args.sx, sy: args.sy, opts: args.opts }, (f) => prog(f));
+          const out = new ImageData(new Uint8ClampedArray(res), r.w, r.h);
+          if (o.sampleAll) {
+            // keep the layer's own pixels wherever the result did not change the sampled image
+            const cur = regionData(surf.orig, r), sd = img.data, od = out.data;
+            for (let k = 0; k < od.length; k += 4) {
+              if (od[k] !== sd[k] || od[k + 1] !== sd[k + 1] || od[k + 2] !== sd[k + 2] || od[k + 3] !== sd[k + 3]) for (let c = 0; c < 4; c++) cur.data[k + c] = od[k + c];
+            }
+            ctx2d(surf.canvas).putImageData(cur, r.x, r.y);
+          } else ctx2d(surf.canvas).putImageData(out, r.x, r.y);
+        });
+      } catch (e) { console.error(e); surf.cancel(); toast(e.message || String(e), 'err'); return; }
+      if (def.moveSelection) {
+        const c = createCanvas(doc.width, doc.height); ctx2d(c).drawImage(doc.selection, dx, dy);
+        doc.setSelection(c);
+      }
+      surf.commit(def.historyName, def.icon);
+    },
+    deactivate() { this.pts = null; this.drag = null; },
+    overlay(g, v) {
+      if (this.pts) { drawLassoPath(g, v, this.pts); return; }
+      const dr = this.drag; if (!dr) return;
+      const doc = app.doc, b = dr.bounds;
+      // live preview: what will land inside the target area
+      const showAtSource = def.previewAtSource && def.previewAtSource(opt(def.id));
+      const tx = showAtSource ? b.x : b.x + dr.dx, ty = showAtSource ? b.y : b.y + dr.dy;
+      const fx = showAtSource ? b.x + dr.dx : b.x, fy = showAtSource ? b.y + dr.dy : b.y;
+      const pc = createCanvas(b.w, b.h), pg = ctx2d(pc);
+      pg.drawImage(dr.comp, -fx, -fy);
+      pg.globalCompositeOperation = 'destination-in'; pg.drawImage(doc.selection, -b.x, -b.y);
+      const a = v.toScreen(tx, ty);
+      g.imageSmoothingEnabled = v.z < 1;
+      g.globalAlpha = 0.85; g.drawImage(pc, a.x, a.y, b.w * v.z, b.h * v.z); g.globalAlpha = 1;
+      const s = v.toScreen(b.x + dr.dx, b.y + dr.dy);
+      g.setLineDash([4, 4]); g.strokeStyle = '#fff'; g.strokeRect(Math.round(s.x) + 0.5, Math.round(s.y) + 0.5, Math.round(b.w * v.z), Math.round(b.h * v.z)); g.setLineDash([]);
+    },
+  };
+}
+function drawLassoPath(g, v, pts) {
+  g.lineWidth = 1;
+  for (const [c, off] of [['#fff', 0], ['#000', 4]]) {
+    g.setLineDash([4, 4]); g.lineDashOffset = off; g.strokeStyle = c; g.beginPath();
+    pts.forEach((p, k) => { const s = v.toScreen(p.x, p.y); k ? g.lineTo(s.x, s.y) : g.moveTo(s.x, s.y); });
+    g.stroke();
+  }
+  g.setLineDash([]);
+}
+
+registerTool(moveSelectionTool({
+  id: 'patchTool', label: 'Patch Tool', icon: 'patch', key: 'J', group: 'heal', selName: 'Patch Selection', historyName: 'Patch Tool', busy: 'Patching…',
+  defaults: { patch: 'normal', patchSrc: 'source', transparent: false, diffusion: 5, structure: 4, color: 0, sampleAll: false },
+  previewAtSource: (o) => o.patchSrc === 'source',
+  args(o, maskAt, dx, dy) {
+    const src = o.patchSrc === 'source';
+    const mask = src ? maskAt(0, 0) : maskAt(dx, dy);
+    const sx = src ? dx : -dx, sy = src ? dy : -dy;
+    if (o.patch === 'contentAware') return { op: 'contentAwarePatch', mask, sx, sy, opts: { structure: o.structure, color: o.color } };
+    return { op: 'patchHeal', mask, sx, sy, opts: { transparent: o.transparent, diffusion: o.diffusion } };
+  },
+}));
+registerTool(moveSelectionTool({
+  id: 'contentAwareMove', label: 'Content-Aware Move Tool', icon: 'contentAwareMove', key: 'J', group: 'heal', selName: 'Content-Aware Move Selection', historyName: 'Content-Aware Move', busy: 'Content-Aware Move…', moveSelection: true,
+  defaults: { camMode: 'move', structure: 4, color: 0, sampleAll: false },
+  args(o, maskAt, dx, dy) {
+    const mask = maskAt(dx, dy), fill = o.camMode === 'move' ? maskAt(0, 0) : null;
+    return { op: 'contentAwarePatch', mask, sx: -dx, sy: -dy, opts: { structure: o.structure, color: o.color, fillMask: fill } };
   },
 }));
 

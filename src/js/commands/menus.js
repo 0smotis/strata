@@ -37,7 +37,7 @@ export const MENUS = [
     { label: 'Cut', cmd: 'cut', key: 'Ctrl+X' }, { label: 'Copy', cmd: 'copy', key: 'Ctrl+C' }, { label: 'Copy Merged', cmd: 'copyMerged', key: 'Shift+Ctrl+C' }, { label: 'Paste', cmd: 'paste', key: 'Ctrl+V' }, { label: 'Paste in Place', cmd: 'pasteInPlace', key: 'Shift+Ctrl+V' }, { label: 'Clear', cmd: 'clear', key: 'Delete' }, '-',
     { label: 'Generative Fill…', cmd: 'generativeFill', icon: 'sparkle' }, { label: 'Generative Expand…', cmd: 'generativeExpand' }, { label: 'Prompt to Edit…', cmd: 'promptToEdit', icon: 'sparkle' }, { label: 'Content-Aware Fill…', cmd: 'contentAwareFill' }, '-',
     { label: 'Fill…', cmd: 'fill', key: 'Shift+F5' }, { label: 'Stroke…', cmd: 'stroke' }, '-',
-    { label: 'Puppet Warp', cmd: 'puppetWarp' }, { label: 'Perspective Warp', cmd: 'perspectiveWarp' },
+    { label: 'Content-Aware Scale', cmd: 'contentAwareScale', key: 'Alt+Shift+Ctrl+C' }, { label: 'Puppet Warp', cmd: 'puppetWarp' }, { label: 'Perspective Warp', cmd: 'perspectiveWarp' },
     { label: 'Free Transform', cmd: 'freeTransform', key: 'Ctrl+T' },
     { label: 'Transform', sub: [{ label: 'Rotate 180°', cmd: 'transformOp', args: ['rot180'] }, { label: 'Rotate 90° Clockwise', cmd: 'transformOp', args: ['rot90'] }, { label: 'Rotate 90° Counter Clockwise', cmd: 'transformOp', args: ['rot-90'] }, '-', { label: 'Flip Horizontal', cmd: 'transformOp', args: ['flipH'] }, { label: 'Flip Vertical', cmd: 'transformOp', args: ['flipV'] }, '-', { label: 'Warp', cmd: 'warpTransform' }] }, '-', { label: 'Define Brush Preset…', enabled: () => false }, '-',
     { label: 'Keyboard Shortcuts…', cmd: 'shortcuts', key: 'Alt+Shift+Ctrl+K' }, { label: 'Preferences…', cmd: 'preferences', key: 'Ctrl+K' }]],
@@ -93,7 +93,7 @@ export const SHORTCUTS = {
   'ctrl+z': 'undo', 'ctrl+shift+z': 'redo', 'ctrl+y': 'proofColors', 'ctrl+shift+y': 'gamutWarning', 'alt+f9': ['showPanel', 'actions'], 'ctrl+shift+a': 'cameraRaw', 'ctrl+alt+z': 'undo',
   'ctrl+x': 'cut', 'ctrl+c': 'copy', 'ctrl+shift+c': 'copyMerged', 'ctrl+v': 'paste', 'ctrl+shift+v': 'pasteInPlace', 'delete': 'clear', 'backspace': 'clear',
   'shift+f5': 'fill', 'shift+backspace': 'fill', 'alt+backspace': 'fillFg', 'ctrl+backspace': 'fillBg', 'alt+delete': 'fillFg', 'ctrl+delete': 'fillBg',
-  'ctrl+t': 'freeTransform', 'ctrl+k': 'preferences', 'ctrl+alt+shift+k': 'shortcuts', 'ctrl+f': 'searchCommands',
+  'ctrl+t': 'freeTransform', 'ctrl+alt+shift+c': 'contentAwareScale', 'ctrl+k': 'preferences', 'ctrl+alt+shift+k': 'shortcuts', 'ctrl+f': 'searchCommands',
   'ctrl+l': ['adjustment', 'levels'], 'ctrl+m': ['adjustment', 'curves'], 'ctrl+u': ['adjustment', 'hueSaturation'], 'ctrl+b': ['adjustment', 'colorBalance'], 'ctrl+alt+shift+b': ['adjustment', 'blackWhite'], 'ctrl+i': ['adjustment', 'invert'], 'ctrl+shift+u': 'desaturate',
   'ctrl+shift+l': 'autoTone', 'ctrl+alt+shift+l': 'autoContrast', 'ctrl+shift+b': 'autoColor', 'ctrl+alt+i': 'imageSize', 'ctrl+alt+c': 'canvasSize',
   'ctrl+shift+n': 'newLayer', 'ctrl+alt+shift+n': 'newLayer', 'ctrl+j': 'layerViaCopy', 'ctrl+shift+j': 'layerViaCut', 'ctrl+g': 'groupLayers', 'ctrl+shift+g': 'ungroup', 'ctrl+alt+g': 'toggleClip',
@@ -107,7 +107,7 @@ export const SHORTCUTS = {
   'tab': 'togglePanels', 'f7': ['showPanel', 'layers'], 'f8': ['showPanel', 'info'], 'f5': ['showPanel', 'brush'], 'x': 'swapColors', 'd': 'defaultColors', 'q': 'quickMask', 'f': 'togglePanels', 'f1': 'shortcuts',
 };
 export const SHORTCUT_HELP = [
-  ['V', 'Move'], ['M', 'Marquee'], ['L', 'Lasso'], ['W', 'Object / Quick Selection / Magic Wand'], ['C', 'Crop'], ['I', 'Eyedropper'], ['J', 'Healing / Remove'], ['B', 'Brush / Pencil'], ['S', 'Clone Stamp'], ['Y', 'History Brush'], ['E', 'Eraser'], ['G', 'Gradient / Paint Bucket'], ['O', 'Dodge / Burn / Sponge'], ['T', 'Type'], ['U', 'Shapes'], ['H', 'Hand'], ['Z', 'Zoom'], ['Shift + tool key', 'Cycle tools in a group'],
+  ['V', 'Move'], ['M', 'Marquee'], ['L', 'Lasso / Polygonal Lasso / Magnetic Lasso'], ['W', 'Object / Quick Selection / Magic Wand'], ['C', 'Crop'], ['I', 'Eyedropper'], ['J', 'Healing / Remove / Patch / Content-Aware Move'], ['B', 'Brush / Pencil / Color Replacement'], ['S', 'Clone Stamp / Pattern Stamp'], ['Y', 'History Brush / Art History Brush'], ['E', 'Eraser / Background Eraser / Magic Eraser'], ['G', 'Gradient / Paint Bucket'], ['O', 'Dodge / Burn / Sponge'], ['T', 'Type'], ['U', 'Shapes'], ['H', 'Hand'], ['Z', 'Zoom'], ['Shift + tool key', 'Cycle tools in a group'],
   ['Space (hold)', 'Hand tool'], ['[ / ]', 'Brush size'], ['Shift+[ / ]', 'Brush hardness'], ['0–9', 'Tool opacity'], ['Alt (painting)', 'Eyedropper'], ['Alt+click (clone/heal)', 'Set source'], ['X / D', 'Swap / default colors'], ['Q', 'Quick Mask'], ['Tab', 'Hide panels'],
   ...Object.entries(SHORTCUTS).filter(([k, v]) => k.includes('ctrl')).map(([k, v]) => [k.replace(/\b\w/g, c => c.toUpperCase()), Array.isArray(v) ? `${v[0]} ${v[1]}` : v]),
 ];

@@ -1,6 +1,6 @@
 # Strata: architecture and module map
 
-_Last updated 2026-12-12, against `main` at v0.3.0 plus F0.2 (test and CI harness), F0.3 (big files split), P4.5 (generative backend capabilities) and P4.6 (Prompt to Edit)._
+_Last updated 2026-12-12, against `main` at v0.3.0 plus F0.2 (test and CI harness), F0.3 (big files split), P4.5 (generative backend capabilities) P1.2 (selection and retouch tools) and P4.6 (Prompt to Edit)._
 
 ## Shape of the app
 
@@ -73,7 +73,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `index.js` | Loads every command module and re-exports `MENUS`, `SHORTCUTS`, `allCommandEntries`, `addDoc`, `openPaths`, `placeCanvas`. |
 | `shared.js` | Helpers used by more than one area: `D`/`hasDoc`/`hasLayer`/`hasSel`, document management (`addDoc`, `closeDoc`, `openPaths`, `saveDoc`), `record`, pixel helpers (`imgOf`, `canvasOfImg`, `blendWithSelection`, `cloneLayer`, `mergeInto`, `boundsOf`), `runFilter`, `runAdjustment`, Smart Filters (`smartFilterAdd`, `smartFilterEdit`), `numPrompt`, `smartFromCanvas`, `placeCanvas`, `handleGenErr`. |
 | `file.js` | File menu: new, open, close, save, revert, export, Place Embedded, exit. |
-| `edit.js` | Edit menu: undo/redo, clipboard, Clear, Fill, Stroke, Content-Aware Fill, Generative Fill and Expand, Prompt to Edit and Dynamic Layer (registered here, bodies in `ui/promptedit.js`), transforms, Preferences, Keyboard Shortcuts. |
+| `edit.js` | Edit menu: undo/redo, clipboard, Clear, Fill, Stroke, Content-Aware Fill (workspace, or a direct fill when given a settings object), Content-Aware Scale, Generative Fill and Expand, Prompt to Edit and Dynamic Layer (registered here, bodies in `ui/promptedit.js`), transforms, Preferences, Keyboard Shortcuts. |
 | `image.js` | Image menu: adjustments, auto corrections, Image Size, Canvas Size, rotation, Crop, Trim, Duplicate, Remove Background. |
 | `layer.js` | Layer menu: new, duplicate, delete, fill and adjustment layers, masks, vector masks, clipping, groups, arrange, align, rasterize, merge, layer styles. |
 | `select.js` | Select menu: All, Deselect, Inverse, Color Range, Subject, Sky, Select and Mask, Modify, Grow, Similar, Quick Mask. |
@@ -106,8 +106,11 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | --- | --- |
 | `adjust.js` | The 15 adjustments, LUT builders, histogram, auto tone/contrast/colour, equalize, desaturate. |
 | `filters.js` | `FILTERS` registry (each entry: `name`, `category`, `params`, `run`), `FILTER_CATEGORIES`, blur primitives. |
-| `inpaint.js` | Content-aware fill (PatchMatch), healing, spot healing, source-offset search. |
-| `inpaint.worker.js`, `client.js` | Worker wrapper and the promise client `retouch(op, args)` with main-thread fallback. |
+| `inpaint.js` | Content-aware fill (PatchMatch), healing, spot healing, source-offset search. Also `patchHeal` (Patch tool, Normal), `contentAwarePatch` (Patch tool, Content-Aware, and Content-Aware Move) and `contentAwareFill` (the workspace's fill: sampling mask, colour adaptation levels, rotation/scale/mirror adaptation by laying transformed copies of the sampling area beside the image). |
+| `livewire.js` | Edge map, edge snapping and shortest-path tracing for the Magnetic Lasso. |
+| `retarget.js` | Seam carving with forward energy, protection masks and skin-tone protection for Content-Aware Scale; bilinear `resample`. |
+| `painttools.js` | Colour matching (Sampling, Limits, Tolerance, Protect Foreground Color), Background Eraser with colour decontamination, Color Replacement blend modes, Art History Brush stroke generation and styles, and the original procedural Pattern Stamp presets (`PATTERN_PRESETS`, until P1.6 adds a pattern registry). |
+| `inpaint.worker.js`, `client.js` | Worker wrapper and the promise client `retouch(op, args)` with main-thread fallback. Ops: `inpaint`, `spotHeal`, `heal`, `findSourceOffset`, `patchHeal`, `contentAwarePatch`, `contentAwareFill`, `contentAwareScale`. |
 | `raw.js` | Camera Raw pipeline: white balance, tone, curve, detail, colour mixer, grading, optics, geometry, effects, presets, auto. |
 | `raw.worker.js` | Worker holding full, preview and draft images for the Camera Raw dialog. |
 | `warp.js` | Triangle rasteriser, puppet mesh and ARAP solver, homographies for Perspective Warp, Bézier warp nets and presets. |
@@ -117,8 +120,8 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | File | Role |
 | --- | --- |
 | `base.js` | Tool registry, `Surface`, paint target resolution, lock checks, rasterise prompts. |
-| `paint.js` | Brush engine (tips, dynamics, pressure) and Brush, Pencil, Eraser, Magic Eraser, Clone Stamp, History Brush, Healing, Spot Healing, Remove, Red Eye, Blur, Sharpen, Smudge, Dodge, Burn, Sponge. |
-| `select.js` | Marquees, lassos, Magic Wand, Quick Selection, Object Selection. |
+| `paint.js` | Brush engine (tips, dynamics, pressure) and Brush, Pencil, Color Replacement, Eraser, Background Eraser, Magic Eraser, Clone Stamp, Pattern Stamp, History Brush, Art History Brush, Healing, Spot Healing, Patch, Content-Aware Move, Remove, Red Eye, Blur, Sharpen, Smudge, Dodge, Burn, Sponge. Patch and Content-Aware Move share `moveSelectionTool` (draw a selection, drag it, run a worker op on a crop). |
+| `select.js` | Marquees, Lasso, Polygonal Lasso, Magnetic Lasso (edge maps computed per window around the pointer, so memory does not grow with the document), Magic Wand, Quick Selection, Object Selection. |
 | `pen.js` | Pen, Freeform Pen, anchor tools, Path Selection, Direct Selection, path overlay drawing. |
 | `transform.js` | Free Transform, Transform Selection, instant flips and rotations. |
 | `misc.js` | Move, Crop, Eyedropper, Hand, Zoom, Gradient, Paint Bucket, Type, shape tools; font loading. |
@@ -134,8 +137,9 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `panels/index.js` | Panel dock: tabbed panel groups, panel width resizing, `initPanels`. |
 | `panels/<name>.js` | One file per panel: `color`, `swatches`, `navigator`, `info`, `histogram`, `properties`, `adjustments`, `brushsettings`, `layers`, `channels`, `paths`, `history`, `actions`. Each exports a `<name>Panel(body)` mount function. `layers.js` also exports `layerContextMenu` and `adjMenuItems`; `adjustments.js` exports `ADJ_ICON`. |
 | `adjui.js` | Editors for each adjustment (Properties panel and destructive dialogs). |
-| `dialogs/<name>.js` | One file per dialog: `newdoc`, `imagesize`, `canvassize`, `filter` (generic filter dialog with live preview), `adjustment` (destructive adjustment dialog), `colorpicker`, `layerstyle`, `liquify`, `preferences` (also `updateStatusText`), `export`, `shortcuts`. |
+| `dialogs/<name>.js` | One file per dialog: `newdoc`, `imagesize`, `canvassize`, `filter` (generic filter dialog with live preview), `adjustment` (destructive adjustment dialog), `colorpicker`, `layerstyle`, `liquify`, `preferences` (also `updateStatusText`), `export`, `shortcuts`, `contentawarescale`. |
 | `cameraraw.js` | Camera Raw workspace. |
+| `contentaware.js` | Content-Aware Fill workspace: sampling view with the Sampling Brush and Lasso, live preview, settings, Output To. Exports `contentAwareFillWorkspace`, `autoSamplingMask`, `CAF_DEFAULTS`. |
 | `warps.js` | Puppet Warp, Perspective Warp and Warp on-canvas workspaces. |
 | `neural.js` | Neural Filters workspace. |
 | `promptedit.js` | Prompt to Edit on the task bar (instruction, model picker of the backends that can edit, Markup buttons), the Markup Brush and Markup Note tools (temporary tools with no toolbar slot; strokes and notes live in `app.promptEdit.markup`, drawn on the overlay, never on a layer), the Dynamic Layer controls for the task bar and the Properties panel, and the bodies of the Prompt to Edit commands. The task bar re-renders on `app.emit('taskbar')`. |
@@ -158,11 +162,11 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | Path | Role |
 | --- | --- |
 | `test/run-engine.mjs` | `npm test`. Runs every `test/engine/*.test.mjs` in its own Node process and fails if any file fails. Arguments filter by file name. |
-| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`, `promptedit` (Dynamic Layer blending and Markup prompts), and `aibackends` (capability checks and each backend's request shape, with a stub `fetch`). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
+| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`, `promptedit` (Dynamic Layer blending and Markup prompts), `aibackends` (capability checks and each backend's request shape, with a stub `fetch`), and `p12tools` (livewire, retarget, painttools and the P1.2 inpaint functions). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
 | `test/e2e/run.cjs` | `npm run test:e2e`. Runs each flow in `FLOWS` through `smoke.cjs`, one fresh app per flow, and fails if any flow fails. Arguments filter by flow name. On Linux without a display it re-runs itself under `xvfb-run -a`. |
 | `test/e2e/smoke.cjs` | Playwright launcher for Electron. Starts the app from source with a temporary `--user-data-dir`, blocks model hosts unless `STRATA_E2E_NETWORK=1`, runs one flow file, and exits non-zero on a thrown error, a failed check, an uncaught page error, or a console error other than expected offline noise. |
 | `test/e2e/lib.cjs` | Shared settings (`OUT`, `NETWORK`, `FIXTURES`, the offline-noise pattern) and `checker(errs, tag)`, the assertion helper flows use. |
-| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `genbackends.cjs`, `promptedit.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
+| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `genbackends.cjs`, `retouchtools.cjs`, `promptedit.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
 | `test/e2e/pk.cjs` | Start check for a packaged build. Run by hand: `node test/e2e/pk.cjs [path-to-exe]`. Not part of `test:e2e`. |
 | `test/fixtures/images/` | Public-domain and CC0 sample photos from scikit-image used by the Neural Filters flow. Licences in its README. |
 | `.github/workflows/ci.yml` | Runs `npm test` and `npm run test:e2e` on Ubuntu (under xvfb) and Windows for every pull request into `main` and every push to `main`. Uploads screenshots when a run fails. |

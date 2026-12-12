@@ -14,6 +14,8 @@ import { colorPickerDialog } from '../ui/dialogs/colorpicker.js';
 import { preferencesDialog } from '../ui/dialogs/preferences.js';
 import { shortcutsDialog } from '../ui/dialogs/shortcuts.js';
 import { retouch } from '../engine/client.js';
+import { contentAwareFillWorkspace, autoSamplingMask, CAF_DEFAULTS } from '../ui/contentaware.js';
+import { contentAwareScaleDialog } from '../ui/dialogs/contentawarescale.js';
 import { promptToEdit, convertToDynamic, setDynamicAmount, pickEditVariant, moreEditVariations, isEditLayer } from '../ui/promptedit.js';
 
 defineCommands({
@@ -38,7 +40,8 @@ defineCommands({
   fillFg: { enabled: hasLayer, run: () => fillWith(app.fg, 100, 'normal', 'Fill') },
   fillBg: { enabled: hasLayer, run: () => fillWith(app.bg, 100, 'normal', 'Fill') },
   stroke: { enabled: hasSel, run: () => strokeDialog() },
-  contentAwareFill: { enabled: hasSel, run: () => contentAware() },
+  contentAwareFill: { enabled: hasSel, run: (settings) => contentAwareFillCmd(settings) },
+  contentAwareScale: { enabled: hasLayer, run: (params) => contentAwareScaleCmd(params) },
   generativeFill: { enabled: hasSel, run: (prompt) => generativeFillCmd(prompt) },
   generativeExpand: { enabled: hasDoc, run: async () => {
     const d = D(), o = await canvasSizeDialog(d); if (!o) return;
@@ -150,6 +153,96 @@ async function contentAware() {
   } catch (e) { s.cancel(); throw e; }
   s.commit('Content-Aware Fill', 'patch');
 }
+// Edit › Content-Aware Fill…: the workspace (no arguments) or a direct fill with the given settings
+// (Actions playback and tests pass a settings object).
+async function contentAwareFillCmd(settings) {
+  const d = D(); if (!d.selection) { toast('Content-Aware Fill needs a selection.', 'err'); return; }
+  const t = await activePixelTarget('content-aware fill', { allowMask: false }); if (!t) return;
+  const L = t.layer, s = new Surface(d, t);
+  const b = d.selBounds || alphaBounds(d.selection);
+  const W = s.canvas.width, H = s.canvas.height;
+  const pad = Math.round(Math.max(96, Math.max(b.w, b.h) * 1.5));
+  const r = { x: clamp(b.x - s.ox - pad, 0, W), y: clamp(b.y - s.oy - pad, 0, H) }; r.w = clamp(b.x - s.ox + b.w + pad, 0, W) - r.x; r.h = clamp(b.y - s.oy + b.h + pad, 0, H) - r.y;
+  if (r.w < 2 || r.h < 2) { s.cancel(); return; }
+  const img = ctx2d(s.orig).getImageData(r.x, r.y, r.w, r.h);
+  const sc = createCanvas(r.w, r.h); ctx2d(sc).drawImage(d.selection, -(r.x + s.ox), -(r.y + s.oy));
+  const sd = ctx2d(sc).getImageData(0, 0, r.w, r.h).data;
+  let mask = new Uint8Array(r.w * r.h); for (let i = 0; i < mask.length; i++) mask[i] = sd[i * 4 + 3];
+  let res, S;
+  try {
+    if (settings && typeof settings === 'object') {
+      S = { ...CAF_DEFAULTS, ...settings };
+      const sourceMask = autoSamplingMask(mask, r.w, r.h, S.sampling === 'rect' ? 'rect' : 'auto');
+      await withBusy('Content-Aware Fill…', async (prog) => {
+        res = await retouch('contentAwareFill', { img: { data: img.data, width: r.w, height: r.h }, mask, opts: { sourceMask, colorAdaptation: S.colorAdaptation, rotation: S.rotation, scale: S.scale, mirror: S.mirror } }, (f) => prog(f));
+      });
+    } else {
+      const out = await contentAwareFillWorkspace({ image: img, mask, settings: app.cafSettings });
+      if (!out) { s.cancel(); return; }
+      res = out.result; mask = out.mask; S = out.settings; app.cafSettings = S;
+    }
+  } catch (e) { s.cancel(); throw e; }
+  const out = new ImageData(new Uint8ClampedArray(res), r.w, r.h);
+  if (S.output === 'new' || S.output === 'duplicate') {
+    s.cancel();
+    if (S.output === 'new') {
+      // only the filled pixels, on a new layer above
+      for (let i = 0; i < mask.length; i++) out.data[i * 4 + 3] = Math.round(out.data[i * 4 + 3] * mask[i] / 255);
+      const N = new Layer('pixel', { name: d.nextName('Layer') });
+      N.canvas = createCanvas(r.w, r.h); ctx2d(N.canvas).putImageData(out, 0, 0); N.x = r.x + s.ox; N.y = r.y + s.oy;
+      d.addLayer(N);
+    } else {
+      const dup = cmd('duplicateLayerObj', L);
+      dup.ensureCovers({ x: s.ox, y: s.oy, w: W, h: H });
+      ctx2d(dup.canvas).putImageData(out, r.x + s.ox - dup.x, r.y + s.oy - dup.y); dup.touch(true);
+    }
+    d.emit('layers'); d.invalidate();
+    d.commit('Content-Aware Fill', 'patch');
+    return;
+  }
+  ctx2d(s.canvas).putImageData(out, r.x, r.y);
+  s.commit('Content-Aware Fill', 'patch');
+}
+
+// Edit › Content-Aware Scale: seam-carving resize of the active layer's content around its centre.
+async function contentAwareScaleCmd(params) {
+  const d = D(); const t = await activePixelTarget('content-aware scale', { allowMask: false }); if (!t) return;
+  const L = t.layer;
+  const b = alphaBounds(L.canvas);
+  if (!b || b.w < 2 || b.h < 2) { toast('Could not complete the Content-Aware Scale command because the layer is empty.', 'err'); return; }
+  const img = ctx2d(L.canvas).getImageData(b.x, b.y, b.w, b.h);
+  let protect = null;
+  if (d.selection) {
+    const c = createCanvas(b.w, b.h); ctx2d(c).drawImage(d.selection, -(b.x + L.x), -(b.y + L.y));
+    const sd = ctx2d(c).getImageData(0, 0, b.w, b.h).data; protect = new Uint8Array(b.w * b.h);
+    for (let i = 0; i < protect.length; i++) protect[i] = sd[i * 4 + 3];
+  }
+  let p = params;
+  if (!p) {
+    p = await contentAwareScaleDialog({ image: img, protectMask: protect, hasSelection: !!protect, settings: app.casSettings });
+    if (!p) return;
+    app.casSettings = p.settings;
+  }
+  if (p.width === b.w && p.height === b.h) return;
+  let res;
+  await withBusy('Content-Aware Scale…', async (prog) => {
+    res = await retouch('contentAwareScale', { img: { data: img.data, width: b.w, height: b.h }, width: p.width, height: p.height, opts: { amount: p.amount ?? 1, protect: p.protect === 'selection' ? protect : null, protectSkin: !!p.protectSkin } }, (f) => prog(f));
+  });
+  if (L.locks.background) { L.locks.background = false; L.locks.position = false; L.name = 'Layer 0'; }
+  // new canvas covering the old layer and the scaled content, centred on the old content
+  const cx = L.x + b.x + b.w / 2, cy = L.y + b.y + b.h / 2;
+  const nx = Math.round(cx - res.width / 2), ny = Math.round(cy - res.height / 2);
+  const x0 = Math.min(L.x, nx), y0 = Math.min(L.y, ny), x1 = Math.max(L.x + L.canvas.width, nx + res.width), y1 = Math.max(L.y + L.canvas.height, ny + res.height);
+  const c = createCanvas(x1 - x0, y1 - y0), g = ctx2d(c);
+  g.drawImage(L.canvas, L.x - x0, L.y - y0);
+  g.clearRect(L.x + b.x - x0, L.y + b.y - y0, b.w, b.h);
+  const rc = createCanvas(res.width, res.height); ctx2d(rc).putImageData(new ImageData(new Uint8ClampedArray(res.data), res.width, res.height), 0, 0);
+  g.drawImage(rc, nx - x0, ny - y0);
+  L.canvas = c; L.x = x0; L.y = y0; L.touch(true);
+  d.emit('layers'); d.invalidate();
+  d.commit('Content-Aware Scale', 'transform');
+}
+
 async function generativeFillCmd(prompt) {
   const d = D(); if (!d.selection) { toast('Make a selection first.', 'err'); return; }
   if (prompt == null) { prompt = await promptBox('Prompt (leave empty to remove/fill with surroundings):', '', 'Generative Fill'); if (prompt == null) return; }

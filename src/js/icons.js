@@ -29,6 +29,8 @@ export const ICONS = {
   mixerBrush: P('<path d="M19.5 3.5c-3 1.5-7.5 6-9.5 9l2 2c3-2 7.5-6.5 9-9.5a1 1 0 0 0-1.5-1.5z"/><path d="M7 14c-3 1-3.5 4-3.5 6.5 3 0 6-.5 6.5-3.5"/><path d="M3 9c1-1 2.5-1 3.5 0"/>'),
   clone: P('<path d="M9 3h6v4.5l2.5 1.5v3h-11V9L9 7.5z"/><path d="M5 15h14v3H5z"/><path d="M7 21h10"/>'),
   patternStamp: P('<path d="M9 3h6v4.5l2.5 1.5v3h-11V9L9 7.5z"/><path d="M5 15h14v3H5z"/><path d="M7 21h2M11 21h2M15 21h2"/>'),
+  artHistoryBrush: P('<path d="M19.5 3.5c-3 1.5-7.5 6-9.5 9l2 2c3-2 7.5-6.5 9-9.5a1 1 0 0 0-1.5-1.5z"/><path d="M3 20c1.5-2 3-2 4.5-1M4 15.5c1-1.5 2.5-2 4-1.5"/>'),
+  contentAwareMove: P('<rect x="3" y="9" width="8" height="8" stroke-dasharray="2 1.5"/><rect x="13" y="5" width="8" height="8"/><path d="M8 7c1-2.5 3-3.5 5-3.5M11 3.5l2 0 0 2"/>'),
   historyBrush: P('<path d="M19.5 3.5c-3 1.5-7.5 6-9.5 9l2 2c3-2 7.5-6.5 9-9.5a1 1 0 0 0-1.5-1.5z"/><path d="M3.5 17a4.5 4.5 0 1 0 1.5-5"/><path d="M3 10v3h3"/>'),
   eraser: P('<path d="M8.5 20.5L3 15l10-10 7.5 7.5-8 8z"/><path d="M7 11l6.5 6.5M8.5 20.5H20"/>'),
   bgEraser: P('<path d="M8.5 20.5L3 15l10-10 7.5 7.5-8 8z"/><path d="M7 11l6.5 6.5"/><path d="M15 21h6" stroke-dasharray="1.5 1.5"/>'),
