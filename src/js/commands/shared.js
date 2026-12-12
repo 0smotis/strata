@@ -284,7 +284,7 @@ export function placeCanvas(c, name) {
   startTransform(d);
 }
 
-export function handleGenErr(e) {
-  if (e.needsProvider) { modal({ title: 'Generative Fill', body: el('div', { class: 'note', style: { color: 'var(--text)', fontSize: '12px' } }, e.message), buttons: [{ label: 'Close', value: null }, { label: 'Open Preferences…', value: true, primary: true }] }).then(r => r && preferencesDialog()); return; }
+export function handleGenErr(e, title = 'Generative Fill') {
+  if (e.needsProvider) { modal({ title, body: el('div', { class: 'note', style: { color: 'var(--text)', fontSize: '12px' } }, e.message), buttons: [{ label: 'Close', value: null }, { label: 'Open Preferences…', value: true, primary: true }] }).then(r => r && preferencesDialog()); return; }
   toast(e.message || String(e), 'err', 8000);
 }

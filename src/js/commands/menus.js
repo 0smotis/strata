@@ -35,7 +35,7 @@ export const MENUS = [
   ['Edit', () => [
     { label: 'Undo ' + (D()?.history[D().hIndex]?.name || ''), cmd: 'undo', key: 'Ctrl+Z' }, { label: 'Redo ' + (D()?.history[D()?.hIndex + 1]?.name || ''), cmd: 'redo', key: 'Shift+Ctrl+Z' }, '-',
     { label: 'Cut', cmd: 'cut', key: 'Ctrl+X' }, { label: 'Copy', cmd: 'copy', key: 'Ctrl+C' }, { label: 'Copy Merged', cmd: 'copyMerged', key: 'Shift+Ctrl+C' }, { label: 'Paste', cmd: 'paste', key: 'Ctrl+V' }, { label: 'Paste in Place', cmd: 'pasteInPlace', key: 'Shift+Ctrl+V' }, { label: 'Clear', cmd: 'clear', key: 'Delete' }, '-',
-    { label: 'Generative Fill…', cmd: 'generativeFill', icon: 'sparkle' }, { label: 'Generative Expand…', cmd: 'generativeExpand' }, { label: 'Content-Aware Fill…', cmd: 'contentAwareFill' }, '-',
+    { label: 'Generative Fill…', cmd: 'generativeFill', icon: 'sparkle' }, { label: 'Generative Expand…', cmd: 'generativeExpand' }, { label: 'Prompt to Edit…', cmd: 'promptToEdit', icon: 'sparkle' }, { label: 'Content-Aware Fill…', cmd: 'contentAwareFill' }, '-',
     { label: 'Fill…', cmd: 'fill', key: 'Shift+F5' }, { label: 'Stroke…', cmd: 'stroke' }, '-',
     { label: 'Puppet Warp', cmd: 'puppetWarp' }, { label: 'Perspective Warp', cmd: 'perspectiveWarp' },
     { label: 'Free Transform', cmd: 'freeTransform', key: 'Ctrl+T' },
