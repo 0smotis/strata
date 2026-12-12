@@ -71,8 +71,8 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | File | Role |
 | --- | --- |
 | `index.js` | Loads every command module and re-exports `MENUS`, `SHORTCUTS`, `allCommandEntries`, `addDoc`, `openPaths`, `placeCanvas`. |
-| `shared.js` | Helpers used by more than one area: `D`/`hasDoc`/`hasLayer`/`hasSel`, document management (`addDoc`, `closeDoc`, `openPaths`, `saveDoc`), `record`, pixel helpers (`imgOf`, `canvasOfImg`, `blendWithSelection`, `cloneLayer`, `mergeInto`, `boundsOf`), `runFilter`, `runAdjustment`, Smart Filters (`smartFilterAdd`, `smartFilterEdit`), `numPrompt`, `smartFromCanvas`, `placeCanvas`, `handleGenErr`. |
-| `file.js` | File menu: new, open, close, save, revert, export, Place Embedded, exit. |
+| `shared.js` | Helpers used by more than one area: `D`/`hasDoc`/`hasLayer`/`hasSel`, document management (`addDoc`, `closeDoc`, `openPaths`, `saveDoc`, `backgroundToLayer`, which turns a new or just-opened document's locked Background into a normal layer and makes that the first history state), `record`, pixel helpers (`imgOf`, `canvasOfImg`, `blendWithSelection`, `cloneLayer`, `mergeInto`, `boundsOf`), `runFilter`, `runAdjustment`, Smart Filters (`smartFilterAdd`, `smartFilterEdit`), `numPrompt`, `smartFromCanvas`, `placeCanvas`, `handleGenErr`. |
+| `file.js` | File menu: new, open, close, save, revert, export, Place Embedded, exit; also Edit › Customize Save Dialog File Formats, which configures Save As. |
 | `edit.js` | Edit menu: undo/redo, clipboard, Clear, Fill, Stroke, Content-Aware Fill, Generative Fill and Expand, transforms, Preferences, Keyboard Shortcuts. |
 | `image.js` | Image menu: adjustments, auto corrections, Image Size, Canvas Size, rotation, Crop, Trim, Duplicate, Remove Background. |
 | `layer.js` | Layer menu: new, duplicate, delete, fill and adjustment layers, masks, vector masks, clipping, groups, arrange, align, rasterize, merge, layer styles. |
@@ -99,6 +99,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `paths.js` | Path model, Bézier geometry, hit testing, curve fitting, selection to path, PSD path conversion. |
 | `gradient.js` | Gradient presets, LUTs and rendering shared by the tool, fill layers and Gradient Map. |
 | `io.js` | Open and save: PSD through `ag-psd`, raster formats, export. |
+| `saveformats.js` | The formats File › Save As offers (`SAVE_FORMATS`) and the user's choice of which appear and in what order (setting `saveFormats`, edited with Edit › Customize Save Dialog File Formats). `saveDialogFilters` builds the native dialog's filters; the first shown format is the default. Pure, tested in Node. A format added later (P1.11a) goes in `SAVE_FORMATS` and in the write branch of `saveDoc`. |
 
 ### `src/js/engine/`: pure maths (Node and worker safe)
 
@@ -134,7 +135,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `panels/index.js` | Panel dock: tabbed panel groups, panel width resizing, `initPanels`. |
 | `panels/<name>.js` | One file per panel: `color`, `swatches`, `navigator`, `info`, `histogram`, `properties`, `adjustments`, `brushsettings`, `layers`, `channels`, `paths`, `history`, `actions`. Each exports a `<name>Panel(body)` mount function. `layers.js` also exports `layerContextMenu` and `adjMenuItems`; `adjustments.js` exports `ADJ_ICON`. |
 | `adjui.js` | Editors for each adjustment (Properties panel and destructive dialogs). |
-| `dialogs/<name>.js` | One file per dialog: `newdoc`, `imagesize`, `canvassize`, `filter` (generic filter dialog with live preview), `adjustment` (destructive adjustment dialog), `colorpicker`, `layerstyle`, `liquify`, `preferences` (also `updateStatusText`), `export`, `shortcuts`. |
+| `dialogs/<name>.js` | One file per dialog: `newdoc`, `imagesize`, `canvassize`, `filter` (generic filter dialog with live preview), `adjustment` (destructive adjustment dialog), `colorpicker`, `layerstyle`, `liquify`, `preferences` (also `updateStatusText`; File Handling and Pen Input sections), `export`, `shortcuts`, `saveformats` (Customize Save Dialog File Formats). |
 | `cameraraw.js` | Camera Raw workspace. |
 | `warps.js` | Puppet Warp, Perspective Warp and Warp on-canvas workspaces. |
 | `neural.js` | Neural Filters workspace. |
@@ -156,11 +157,11 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | Path | Role |
 | --- | --- |
 | `test/run-engine.mjs` | `npm test`. Runs every `test/engine/*.test.mjs` in its own Node process and fails if any file fails. Arguments filter by file name. |
-| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`, and `aibackends` (capability checks and each backend's request shape, with a stub `fetch`). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
+| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`, `saveformats`, and `aibackends` (capability checks and each backend's request shape, with a stub `fetch`). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
 | `test/e2e/run.cjs` | `npm run test:e2e`. Runs each flow in `FLOWS` through `smoke.cjs`, one fresh app per flow, and fails if any flow fails. Arguments filter by flow name. On Linux without a display it re-runs itself under `xvfb-run -a`. |
-| `test/e2e/smoke.cjs` | Playwright launcher for Electron. Starts the app from source with a temporary `--user-data-dir`, blocks model hosts unless `STRATA_E2E_NETWORK=1`, runs one flow file, and exits non-zero on a thrown error, a failed check, an uncaught page error, or a console error other than expected offline noise. |
+| `test/e2e/smoke.cjs` | Playwright launcher for Electron. Starts the app from source with a temporary `--user-data-dir`, blocks model hosts unless `STRATA_E2E_NETWORK=1`, runs one flow file (passing it the window and the Playwright Electron app, so a flow can stub a main-process handler such as `dialog:save`), and exits non-zero on a thrown error, a failed check, an uncaught page error, or a console error other than expected offline noise. |
 | `test/e2e/lib.cjs` | Shared settings (`OUT`, `NETWORK`, `FIXTURES`, the offline-noise pattern) and `checker(errs, tag)`, the assertion helper flows use. |
-| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `genbackends.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
+| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `genbackends.cjs`, `fileprefs.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
 | `test/e2e/pk.cjs` | Start check for a packaged build. Run by hand: `node test/e2e/pk.cjs [path-to-exe]`. Not part of `test:e2e`. |
 | `test/fixtures/images/` | Public-domain and CC0 sample photos from scikit-image used by the Neural Filters flow. Licences in its README. |
 | `.github/workflows/ci.yml` | Runs `npm test` and `npm run test:e2e` on Ubuntu (under xvfb) and Windows for every pull request into `main` and every push to `main`. Uploads screenshots when a run fails. |
@@ -183,7 +184,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 
 **A heavy computation.** Put the maths in `engine/` as a pure function, call it through a worker, and show progress with `withBusy`.
 
-**A test.** An engine change gets checks in the matching `test/engine/*.test.mjs` (or a new `<module>.test.mjs`, which `npm test` picks up by itself). A user-facing feature gets an Electron flow: a new `test/e2e/<name>.cjs` exporting `async (win, OUT, errs) => {}` that uses `checker(errs, '<name>')` from `lib.cjs`, added to `FLOWS` in `test/e2e/run.cjs`. Flows must pass offline: model downloads are blocked by default, so test AI features through their graceful failure or a stand-in model.
+**A test.** An engine change gets checks in the matching `test/engine/*.test.mjs` (or a new `<module>.test.mjs`, which `npm test` picks up by itself). A user-facing feature gets an Electron flow: a new `test/e2e/<name>.cjs` exporting `async (win, OUT, errs, electronApp) => {}` that uses `checker(errs, '<name>')` from `lib.cjs`, added to `FLOWS` in `test/e2e/run.cjs`. Flows must pass offline: model downloads are blocked by default, so test AI features through their graceful failure or a stand-in model.
 
 **A generative feature.** Call `editImage`, `imageToImage`, `upscaleImage` or `textRequest` from `ai/generate.js` (or `app.ai`) and pass errors to `handleGenErr`. To show which backends a dialog's feature works with, use `backendsThatCan(op)`. A new operation or backend goes in `aibackends.js`: declare it in `BACKENDS[id].caps`, add its label to `OPS`, implement it in `IMPL[id]`, add any key to `SECRET_KEYS` and a field in Preferences, and add request-shape checks to `test/engine/aibackends.test.mjs`.
 

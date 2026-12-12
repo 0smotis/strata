@@ -4,7 +4,7 @@
 //
 // On Linux without a display, wrap it in `xvfb-run -a`, or use `npm run test:e2e`, which does that for you.
 //
-// A flow is a module exporting `async (win, OUT, errs) => {}`. It fails the run when it throws, or when it
+// A flow is a module exporting `async (win, OUT, errs, electronApp) => {}` (electronApp is the Playwright ElectronApplication, for stubbing main-process handlers). It fails the run when it throws, or when it
 // pushes a message starting with "assert:" into `errs` (see `checker` in lib.cjs).
 // The run also fails on an uncaught page error, or on a console error that is not an expected offline
 // network failure.
@@ -72,7 +72,7 @@ async function main() {
   if (script) {
     const flow = require(path.resolve(script));
     try {
-      await flow(win, OUT, errs);
+      await flow(win, OUT, errs, app);
     } catch (e) {
       thrown = e;
     }

@@ -14,6 +14,7 @@ import { preferencesDialog } from '../ui/dialogs/preferences.js';
 import { FILTERS, defaultFilterParams } from '../engine/filters.js';
 import { defaultParams, applyAdjustment } from '../engine/adjust.js';
 import { adjName } from '../ui/adjui.js';
+import { saveDialogFilters, defaultSaveExtension } from '../doc/saveformats.js';
 
 export const D = () => app.doc;
 export const hasDoc = () => !!app.doc;
@@ -57,19 +58,35 @@ export async function openPaths(paths) {
       await withBusy('Opening ' + basename(p) + '…', async () => {
         const bytes = await window.host.readFile(p);
         const doc = await openBytes(bytes, basename(p), p);
+        if (app.settings.openWithoutBackground && !/^(psd|psb)$/.test(extname(p))) backgroundToLayer(doc, 'Layer 0');
         addDoc(doc);
         app.recent = await window.host.addRecent(p);
       });
     } catch (e) { console.error(e); toast(`Could not open "${basename(p)}": ${e.message || e}`, 'err', 7000); }
   }
 }
+// Turns a new or just-opened document's locked Background into a normal layer, and makes that the
+// document's first history state (used by "Open JPEG without Background layer" and New Document's
+// "No Background Layer"). Does nothing if the document has no Background.
+export function backgroundToLayer(doc, name) {
+  const L = doc.layers.length === 1 ? doc.layers[0] : null;
+  if (!L || L.kind !== 'pixel' || !L.locks?.background) return false;
+  L.name = name;
+  L.locks = { ...L.locks, background: false, position: false };
+  const first = doc.history[0];
+  doc.history = [];
+  doc.hIndex = -1;
+  doc.commit(first?.name || 'Open', first?.icon || 'open');
+  doc.dirty = false;
+  return true;
+}
 export async function saveDoc(doc, as = false) {
   if (doc.parentLink && !as) { const r = updateSmartParent(doc); if (r) return true; }
   let p = doc.path;
   const isPsd = p && /\.(psd|psb)$/i.test(p);
   if (!p || as || !isPsd) {
-    const def = (doc.name || 'Untitled').replace(/\.[^.]+$/, '') + '.psd';
-    p = await window.host.saveDialog({ title: 'Save As', defaultPath: (doc.path ? doc.path.replace(/[^\\/]+$/, '') : '') + def, filters: [{ name: 'Photoshop (*.psd)', extensions: ['psd'] }, { name: 'PNG', extensions: ['png'] }, { name: 'JPEG', extensions: ['jpg', 'jpeg'] }, { name: 'WebP', extensions: ['webp'] }] });
+    const def = (doc.name || 'Untitled').replace(/\.[^.]+$/, '') + '.' + defaultSaveExtension(app.settings.saveFormats);
+    p = await window.host.saveDialog({ title: 'Save As', defaultPath: (doc.path ? doc.path.replace(/[^\\/]+$/, '') : '') + def, filters: saveDialogFilters(app.settings.saveFormats) });
     if (!p) return false;
   }
   try {

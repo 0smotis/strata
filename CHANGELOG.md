@@ -4,6 +4,7 @@ All notable changes to Strata. Each release lists what a user would notice; work
 
 ## Unreleased
 
+- New preference: File Handling › Open JPEG without Background layer. JPEGs and other flat images then open as a normal Layer 0 instead of a locked Background (off by default, as in Photoshop). New Document has a Create without Background layer option. Edit › Customize Save Dialog File Formats chooses which formats File › Save As offers and in what order. Preferences has a Pen Input section that explains Strata reads pens through Windows Ink (WinTab is not possible in Electron) and a pad to test pen pressure (roadmap P1.20).
 - Development: `npm test` runs the engine tests and `npm run test:e2e` runs the Electron flows; both run on Ubuntu and Windows for every pull request (roadmap F0.2). No change to the app itself.
 - Generative AI preferences now have an Image backend and a Text backend. New backends: Google Gemini (image editing and text), Anthropic Claude (text) and a local LLM server such as Ollama or LM Studio (text). Preferences shows what each backend can do, and a feature the chosen backend cannot do now says which backends can (roadmap P4.5).
 - The default OpenAI image model is now `gpt-image-2`, because OpenAI shut down `gpt-image-1` in October 2026.
