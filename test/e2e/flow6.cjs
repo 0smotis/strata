@@ -5,7 +5,7 @@ module.exports = async (win, OUT, errs) => {
   const log = (...a) => console.log(...a);
   const H = () => ev(() => app.doc.history[app.doc.hIndex].name);
   await ev(async () => {
-    const { newDocument } = await import('./js/doc/document.js'); const { addDoc } = await import('./js/commands.js');
+    const { newDocument } = await import('./js/doc/document.js'); const { addDoc } = await import('./js/commands/index.js');
     const d = newDocument({ width: 1000, height: 700, name: 'new.psd' }); const g = d.layers[0].canvas.getContext('2d');
     const gr = g.createLinearGradient(0, 0, 1000, 700); gr.addColorStop(0, '#f5d76e'); gr.addColorStop(1, '#3a7bd5'); g.fillStyle = gr; g.fillRect(0, 0, 1000, 700);
     d.layers[0].touch(true); d.history = []; d.hIndex = -1; d.commit('Open'); addDoc(d);

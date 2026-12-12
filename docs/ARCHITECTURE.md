@@ -1,6 +1,6 @@
 # Strata: architecture and module map
 
-_Last updated 2026-12-11, against `main` at v0.3.0 plus F0.2 (test and CI harness)._
+_Last updated 2026-12-12, against `main` at v0.3.0 plus F0.2 (test and CI harness) and F0.3 (big files split)._
 
 ## Shape of the app
 
@@ -9,7 +9,7 @@ Electron main process            Renderer (one window, ES modules, no bundler)
 ┌──────────────────────┐         ┌───────────────────────────────────────────────┐
 │ main.js              │  IPC    │ app.js  (entry: shell, menus, shortcuts)      │
 │  window, app://      │◄───────►│ state.js (app singleton + command registry)   │
-│  files, settings,    │ preload │ commands*.js ── doc/ ── tools/ ── ui/ ── view/ │
+│  files, settings,    │ preload │ commands/ ── doc/ ── tools/ ── ui/ ── view/    │
 │  logging, safe mode, │  .js    │        │                                       │
 │  ai:generate proxy   │         │        ▼                                       │
 │ updater.js           │         │ engine/ (pure math)  ◄── Web Workers           │
@@ -27,8 +27,8 @@ Electron main process            Renderer (one window, ES modules, no bundler)
 | Concept | Where | Notes |
 | --- | --- | --- |
 | App state | `state.js` | `app` is an `Emitter` singleton holding open docs, active doc, colours, active tool, per-tool options, settings, clipboard. |
-| Commands | `state.js`, `commands*.js` | Every action is a named command registered with `defineCommands({ name: { run, enabled? } })` and invoked with `cmd('name', ...args)`. Menus, shortcuts, command search and Actions all go through commands. |
-| Menus and shortcuts | `commands.js` | `MENUS` (menu bar tree) and `SHORTCUTS` are exported data. About 200 commands exist. |
+| Commands | `state.js`, `commands/` | Every action is a named command registered with `defineCommands({ name: { run, enabled? } })` and invoked with `cmd('name', ...args)`. Menus, shortcuts, command search and Actions all go through commands. |
+| Menus and shortcuts | `commands/menus.js` | `MENUS` (menu bar tree) and `SHORTCUTS` are exported data. About 200 commands exist. |
 | Document | `doc/document.js` | `Document` (an `Emitter`) holds the layer tree, selection, guides, history. `doc.commit(name, icon)` records an undo state. `doc.invalidate()` requests a re-render. |
 | Layer | `doc/document.js` | `Layer(kind)` where kind is `pixel`, `text`, `shape`, `fill`, `adjustment`, `group` or `smart`. Fields include `canvas`, `x`/`y`, `mask`, `vmask`, `effects`, `tx`, `smart`, `smartFilters`, `artboard`, `generative`. |
 | Selection | `doc/selection.js` | A document-sized canvas: white RGB, alpha is the selection amount. |
@@ -62,9 +62,31 @@ Electron main process            Renderer (one window, ES modules, no bundler)
 | `js/state.js` | `app`, `cmd`, `defineCommands`, `setActiveDoc`. |
 | `js/util.js` | DOM helper `el`, canvas helpers, colour conversions, `Emitter`, `debounce`, `uid`. |
 | `js/icons.js` | Original 24×24 line icons as SVG strings. |
-| `js/commands.js` | File, Edit, Image, Layer, Select, Filter, View, Window and Help commands; `MENUS`; `SHORTCUTS`; shared helpers (`runFilter`, `runAdjustment`, `smartFilterAdd`, `record`, `addDoc`, `saveDoc`). |
-| `js/commands2.js` | Paths, Smart Objects, artboards, image modes, Actions and Timeline commands. |
-| `js/commands3.js` | Camera Raw, Puppet/Perspective/Warp and Neural Filters integration commands. |
+
+### `src/js/commands/`: every command, the menu bar and shortcuts
+
+Each file registers the commands for one area with `defineCommands`. `index.js` imports them all in a fixed order and re-exports what `app.js` needs.
+
+| File | Role |
+| --- | --- |
+| `index.js` | Loads every command module and re-exports `MENUS`, `SHORTCUTS`, `allCommandEntries`, `addDoc`, `openPaths`, `placeCanvas`. |
+| `shared.js` | Helpers used by more than one area: `D`/`hasDoc`/`hasLayer`/`hasSel`, document management (`addDoc`, `closeDoc`, `openPaths`, `saveDoc`), `record`, pixel helpers (`imgOf`, `canvasOfImg`, `blendWithSelection`, `cloneLayer`, `mergeInto`, `boundsOf`), `runFilter`, `runAdjustment`, Smart Filters (`smartFilterAdd`, `smartFilterEdit`), `numPrompt`, `smartFromCanvas`, `placeCanvas`, `handleGenErr`. |
+| `file.js` | File menu: new, open, close, save, revert, export, Place Embedded, exit. |
+| `edit.js` | Edit menu: undo/redo, clipboard, Clear, Fill, Stroke, Content-Aware Fill, Generative Fill and Expand, transforms, Preferences, Keyboard Shortcuts. |
+| `image.js` | Image menu: adjustments, auto corrections, Image Size, Canvas Size, rotation, Crop, Trim, Duplicate, Remove Background. |
+| `layer.js` | Layer menu: new, duplicate, delete, fill and adjustment layers, masks, vector masks, clipping, groups, arrange, align, rasterize, merge, layer styles. |
+| `select.js` | Select menu: All, Deselect, Inverse, Color Range, Subject, Sky, Select and Mask, Modify, Grow, Similar, Quick Mask. |
+| `filter.js` | Filter menu: run a filter, Last Filter, Liquify. |
+| `view.js` | View menu: zoom, channel view, Proof Colors, Gamut Warning, extras, rulers, grid, guides. |
+| `window.js` | Window and Help: panels, tool and colour commands, history snapshots, About. |
+| `menus.js` | `MENUS` (menu bar tree), `SHORTCUTS`, the Keyboard Shortcuts help list and `allCommandEntries` for command search. Data only. |
+| `paths.js` | Fill and stroke path, path to selection, selection to path, path records. |
+| `smart.js` | Smart Objects: convert, edit contents, replace and export contents, Smart Filter blending. |
+| `artboard.js` | Artboards and export of artboards to files. |
+| `mode.js` | Image modes (Grayscale, Indexed, Bitmap, CMYK proof, Lab), Proof Colors and Gamut Warning post-processing (`postProcessComposite`). |
+| `actions.js` | Actions: recordable command list, recording wrapper, default action set, playback, batch. Imports the modules above so it wraps their commands after they exist. |
+| `timeline.js` | Frame animation: frames, tweening, GIF and video export. |
+| `workspaces.js` | Opens the Camera Raw, Puppet/Perspective/Warp and Neural Filters workspaces and applies their results. |
 
 ### `src/js/doc/`: document model
 
@@ -108,10 +130,10 @@ Electron main process            Renderer (one window, ES modules, no bundler)
 | `common.js` | Shared widgets (see "Core concepts"). |
 | `toolbar.js` | Toolbar with tool groups and flyouts. |
 | `optionsbar.js` | Context-sensitive options bar for every tool. |
-| `panels.js` | Panel dock plus Color, Swatches, Properties, Adjustments, Layers, Channels, History, Paths, Actions and Brush Settings panels. |
-| `panels2.js` | Navigator, Info and Histogram panels. |
+| `panels/index.js` | Panel dock: tabbed panel groups, panel width resizing, `initPanels`. |
+| `panels/<name>.js` | One file per panel: `color`, `swatches`, `navigator`, `info`, `histogram`, `properties`, `adjustments`, `brushsettings`, `layers`, `channels`, `paths`, `history`, `actions`. Each exports a `<name>Panel(body)` mount function. `layers.js` also exports `layerContextMenu` and `adjMenuItems`; `adjustments.js` exports `ADJ_ICON`. |
 | `adjui.js` | Editors for each adjustment (Properties panel and destructive dialogs). |
-| `dialogs.js` | New Document, Image Size, Canvas Size, generic filter and adjustment dialogs, Color Picker, Layer Style, Liquify, Preferences, Export As, Keyboard Shortcuts. |
+| `dialogs/<name>.js` | One file per dialog: `newdoc`, `imagesize`, `canvassize`, `filter` (generic filter dialog with live preview), `adjustment` (destructive adjustment dialog), `colorpicker`, `layerstyle`, `liquify`, `preferences` (also `updateStatusText`), `export`, `shortcuts`. |
 | `cameraraw.js` | Camera Raw workspace. |
 | `warps.js` | Puppet Warp, Perspective Warp and Warp on-canvas workspaces. |
 | `neural.js` | Neural Filters workspace. |
@@ -140,7 +162,7 @@ Electron main process            Renderer (one window, ES modules, no bundler)
 
 ## How to add things
 
-**A command.** Add it to a `defineCommands({...})` block in the commands file for its area, add a `MENUS` entry in the same position Photoshop uses, and a `SHORTCUTS` entry if Photoshop has one. End a state-changing command with `doc.commit('Photoshop's history name', icon)`.
+**A command.** Add it to the `defineCommands({...})` block in the `commands/` file for its menu (put a helper used by more than one area in `commands/shared.js`), add a `MENUS` entry in the same position Photoshop uses, and a `SHORTCUTS` entry if Photoshop has one (both in `commands/menus.js`). A new command module must be imported in `commands/index.js`; if Actions should record it automatically, add its name to `RECORDABLE` in `commands/actions.js` and make sure `actions.js` imports the module. End a state-changing command with `doc.commit('Photoshop's history name', icon)`.
 
 **A filter.** Add an entry to `FILTERS` in `engine/filters.js` with `name`, `category`, `params` and a pure `run(img, params, env)` that returns a new image. The generic filter dialog, live preview, Smart Filter support, Actions recording and the Filter menu pick it up from the registry. Add a Node test.
 
@@ -148,9 +170,11 @@ Electron main process            Renderer (one window, ES modules, no bundler)
 
 **A tool.** `registerTool({...})` in the matching `tools/` file, an icon in `icons.js`, a toolbar group entry in `ui/toolbar.js`, and options in `ui/optionsbar.js`. Paint-like tools must go through `resolveTarget` and `Surface` so masks, locks and selections are honoured.
 
-**A layer property.** Add the field to `Layer`, include it in `snapLayer`/`restoreLayer` (history), `layerSig` (render cache), `cloneLayer` in `commands.js`, and PSD read/write in `doc/io.js`. Missing any one of these produces undo or save bugs.
+**A layer property.** Add the field to `Layer`, include it in `snapLayer`/`restoreLayer` (history), `layerSig` (render cache), `cloneLayer` in `commands/shared.js`, and PSD read/write in `doc/io.js`. Missing any one of these produces undo or save bugs.
 
-**A panel.** Register it in `ui/panels.js` (or a new `ui/panels-<name>.js` once the split in the roadmap lands) and add it to the Window menu.
+**A panel.** Create `ui/panels/<name>.js` exporting `<name>Panel(body)`, mount it in a group in `initPanels` (`ui/panels/index.js`), and add it to the Window menu in `commands/menus.js`.
+
+**A dialog.** Create `ui/dialogs/<name>.js` exporting an async function that resolves to the chosen values (or `null` on Cancel), built with `modal` and the widgets from `ui/common.js`.
 
 **A heavy computation.** Put the maths in `engine/` as a pure function, call it through a worker, and show progress with `withBusy`.
 

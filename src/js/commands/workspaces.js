@@ -1,13 +1,10 @@
-// Camera Raw Filter, Puppet/Perspective/Warp transforms, Neural Filters — integration commands.
-import { app, cmd, defineCommands } from './state.js';
-import { createCanvas, ctx2d, cloneCanvas, alphaBounds } from './util.js';
-import { toast, withBusy } from './ui/common.js';
-import { Layer, Document } from './doc/document.js';
-import { Surface, resolveTarget } from './tools/base.js';
-import { blendWithSelection, canvasOfImg, smartFilterAdd, addDoc, record } from './commands.js';
-
-const D = () => app.doc;
-const hasLayer = () => !!app.doc?.active;
+// Camera Raw Filter, Puppet/Perspective/Warp and Neural Filters integration commands.
+import { D, hasLayer, addDoc, blendWithSelection, smartFilterAdd } from './shared.js';
+import { app, cmd, defineCommands } from '../state.js';
+import { createCanvas, ctx2d, alphaBounds } from '../util.js';
+import { toast } from '../ui/common.js';
+import { Layer, Document } from '../doc/document.js';
+import { Surface, resolveTarget } from '../tools/base.js';
 
 async function pixelSurface(name) {
   const d = D(); const t = await resolveTarget(d, { allowMask: false, allowSelection: false, toolName: name }); if (!t) return null;
@@ -17,13 +14,13 @@ function imageDataToCanvas(id) { const c = createCanvas(id.width, id.height); ct
 
 // Camera Raw
 async function loadRaw() {
-  const ui = await import('./ui/cameraraw.js');
-  let eng = null; try { eng = await import('./engine/raw.js'); } catch {}
+  const ui = await import('../ui/cameraraw.js');
+  let eng = null; try { eng = await import('../engine/raw.js'); } catch {}
   app.cameraRaw = { dialog: ui.cameraRawDialog, apply: eng ? eng.applyCameraRaw : null };
   return app.cameraRaw;
 }
 loadRaw().catch(() => {});
-async function cameraRaw() {
+export async function cameraRaw() {
   const d = D(); const raw = await loadRaw();
   const L = d.active;
   if (L?.kind === 'smart') {
@@ -38,7 +35,7 @@ async function cameraRaw() {
 
 // Warps
 async function warpCmd(kind) {
-  const d = D(), m = await import('./ui/warps.js');
+  const d = D(), m = await import('../ui/warps.js');
   const fn = { puppet: m.puppetWarpDialog, perspective: m.perspectiveWarpDialog, warp: m.warpTransformDialog }[kind];
   const name = { puppet: 'Puppet Warp', perspective: 'Perspective Warp', warp: 'Warp' }[kind];
   const L = d.active;
@@ -51,8 +48,8 @@ async function warpCmd(kind) {
 }
 
 // Neural Filters
-async function neuralFilters() {
-  const d = D(), m = await import('./ui/neural.js');
+export async function neuralFilters() {
+  const d = D(), m = await import('../ui/neural.js');
   const L = d.active;
   if (!L) { toast('Select a layer first.', 'err'); return; }
   let src;

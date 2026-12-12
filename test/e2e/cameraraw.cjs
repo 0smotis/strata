@@ -16,7 +16,7 @@ module.exports = async (win, OUT, errs) => {
   // ---- document with a photo-like scene
   await ev(async () => {
     const { newDocument } = await import('./js/doc/document.js');
-    const { addDoc } = await import('./js/commands.js');
+    const { addDoc } = await import('./js/commands/index.js');
     const W = 1800, H = 1200;
     const d = newDocument({ width: W, height: H, name: 'raw-test.psd' });
     const c = d.layers[0].canvas, g = c.getContext('2d');

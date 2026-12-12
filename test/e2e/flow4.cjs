@@ -4,7 +4,7 @@ module.exports = async (win, OUT, errs) => {
   const shot = (n) => win.screenshot({ path: OUT + '/' + n + '.png' });
   const log = (...a) => console.log(...a);
   await ev(async () => {
-    const { newDocument } = await import('./js/doc/document.js'); const { addDoc } = await import('./js/commands.js');
+    const { newDocument } = await import('./js/doc/document.js'); const { addDoc } = await import('./js/commands/index.js');
     const d = newDocument({ width: 1000, height: 700, name: 'tools.psd' }); const g = d.layers[0].canvas.getContext('2d');
     for (let y = 0; y < 700; y += 20) for (let x = 0; x < 1000; x += 20) { g.fillStyle = `hsl(${(x + y) / 6},60%,${40 + ((x / 20 + y / 20) % 2) * 20}%)`; g.fillRect(x, y, 20, 20); }
     d.layers[0].touch(true); d.history = []; d.hIndex = -1; d.commit('Open'); addDoc(d);
