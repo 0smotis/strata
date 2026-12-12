@@ -5,6 +5,7 @@ import { el, createCanvas, ctx2d, cloneCanvas } from '../util.js';
 import { toast, modal, promptBox, sliderRow, selectEl } from '../ui/common.js';
 import { buildPath2D, clonePaths, selectionToSubpaths, newPathRecord, flatten } from '../doc/paths.js';
 import { featherCanvas, combineSel } from '../doc/selection.js';
+import { fillRegion } from '../doc/shapes.js';
 import { Surface, resolveTarget } from '../tools/base.js';
 import { bufferedStroke, StrokePath } from '../tools/paint.js';
 import { activePathRecord, pathTarget } from '../tools/pen.js';
@@ -19,7 +20,7 @@ export async function fillPath() {
   const d = D(), sp = pathOrShape(); if (!sp) { toast('There is no path to fill.', 'err'); return; }
   const t = await resolveTarget(d, { toolName: 'fill path', allowSelection: false }); if (!t) return;
   const s = new Surface(d, t), g = ctx2d(s.canvas);
-  g.save(); g.translate(-s.ox, -s.oy); g.fillStyle = s.isMaskLike ? '#fff' : app.fg; g.fill(buildPath2D(sp), 'nonzero'); g.restore();
+  g.save(); g.translate(-s.ox, -s.oy); fillRegion(g, sp, s.isMaskLike ? '#fff' : app.fg); g.restore();
   s.commit('Fill Path', 'bucket'); record('fillPath');
 }
 export async function strokePath(toolId = 'brush') {
@@ -37,7 +38,7 @@ export async function strokePath(toolId = 'brush') {
 }
 export function pathToSelection(feather = 0, mode = 'new') {
   const d = D(), sp = pathOrShape(); if (!sp) return;
-  const c = createCanvas(d.width, d.height), g = ctx2d(c); g.fillStyle = '#fff'; g.fill(buildPath2D(sp), 'nonzero');
+  const c = createCanvas(d.width, d.height), g = ctx2d(c); fillRegion(g, sp, '#fff');
   d.setSelection(combineSel(d, feather > 0 ? featherCanvas(c, feather) : c, mode)); d.commit('Make Selection', 'marqueeRect'); record('pathToSelection', feather, mode);
 }
 async function selectionToPath(tol) {

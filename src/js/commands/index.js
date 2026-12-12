@@ -10,6 +10,7 @@ import './filter.js';
 import './view.js';
 import './window.js';
 import './paths.js';
+import './shape.js';
 import './smart.js';
 import './artboard.js';
 import './mode.js';

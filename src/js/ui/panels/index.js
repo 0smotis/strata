@@ -1,6 +1,7 @@
 // Panel dock: tabbed panel groups, panel resizing and initPanels.
 import { colorPanel } from './color.js';
 import { swatchesPanel } from './swatches.js';
+import { shapesPanel } from './shapes.js';
 import { layersPanel, layerContextMenu } from './layers.js';
 import { adjustmentsPanel } from './adjustments.js';
 import { propertiesPanel, setPropsRefresh } from './properties.js';
@@ -49,7 +50,7 @@ function panelGroup(tabs, { flex = false, height } = {}) {
 const mountWrap = (fn) => (body) => { fn(body); };
 export function initPanels() {
   const root = $('#panels');
-  const g1 = panelGroup([{ id: 'color', title: 'Color', mount: colorPanel }, { id: 'swatches', title: 'Swatches', mount: swatchesPanel }, { id: 'navigator', title: 'Navigator', mount: navigatorPanel }, { id: 'info', title: 'Info', mount: infoPanel }, { id: 'histogram', title: 'Histogram', mount: histogramPanel }], { height: 205 });
+  const g1 = panelGroup([{ id: 'color', title: 'Color', mount: colorPanel }, { id: 'swatches', title: 'Swatches', mount: swatchesPanel }, { id: 'shapes', title: 'Shapes', mount: shapesPanel }, { id: 'navigator', title: 'Navigator', mount: navigatorPanel }, { id: 'info', title: 'Info', mount: infoPanel }, { id: 'histogram', title: 'Histogram', mount: histogramPanel }], { height: 205 });
   const g2 = panelGroup([{ id: 'properties', title: 'Properties', mount: propertiesPanel }, { id: 'adjustments', title: 'Adjustments', mount: adjustmentsPanel }, { id: 'brush', title: 'Brush Settings', mount: brushSettingsPanel }], { height: 300 });
   const g3 = panelGroup([{ id: 'layers', title: 'Layers', mount: layersPanel, menu: () => layerContextMenu(app.doc?.active) }, { id: 'channels', title: 'Channels', mount: channelsPanel }, { id: 'paths', title: 'Paths', mount: pathsPanel }, { id: 'history', title: 'History', mount: historyPanel }, { id: 'actions', title: 'Actions', mount: actionsPanel, menu: () => app._actionsMenu?.() }], { flex: true });
   root.append(g1, g2, g3);

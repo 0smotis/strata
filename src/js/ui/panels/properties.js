@@ -6,6 +6,7 @@ import { ICONS } from '../../icons.js';
 import { selectEl, checkEl, sliderRow, numField, colorEl } from '../common.js';
 import { GRADIENT_PRESETS } from '../../doc/gradient.js';
 import { renderAdjustmentUI } from '../adjui.js';
+import { shapeProps } from './shapeprops.js';
 
 // ---------- Properties ----------
 export function propertiesPanel(body) {
@@ -23,7 +24,7 @@ export function propertiesPanel(body) {
     if (app.maskEdit && L.mask) return maskProps(wrap, d, L);
     if (L.kind === 'adjustment') return renderAdjustmentUI(wrap, d, L, ADJ_ICON);
     if (L.kind === 'text') return textProps(wrap, d, L);
-    if (L.kind === 'shape') return shapeProps(wrap, d, L);
+    if (L.kind === 'shape') return shapeProps(wrap, d, L, { h4, transformRows });
     if (L.kind === 'fill') return fillProps(wrap, d, L);
     if (L.kind === 'smart') return smartProps(wrap, d, L);
     if (L.generative) genProps(wrap, d, L);
@@ -108,20 +109,6 @@ function textProps(w, d, L) {
   w.append(el('div', { class: 'btnrow' }, el('button', { class: 'btn', onclick: () => cmd('rasterize') }, 'Rasterize Type Layer')));
 }
 let propsRefresh = () => {};
-function shapeProps(w, d, L) {
-  const s = L.data;
-  const commit = debounce(() => d.commit('Shape Properties', 'rect'), 350);
-  const ch = (k, v) => { s[k] = v; L.touch(); d.invalidate(); commit(); };
-  w.append(h4(ICONS.rect, 'Shape Properties'));
-  if (s.shape !== 'path') w.append(el('div', { class: 'grid2' }, numField({ label: 'W', value: Math.round(Math.abs(s.w)), min: 1, max: 30000, unit: 'px', width: 64, onChange: (v) => ch('w', v * Math.sign(s.w || 1)) }), numField({ label: 'H', value: Math.round(Math.abs(s.h)), min: 1, max: 30000, unit: 'px', width: 64, onChange: (v) => ch('h', v * Math.sign(s.h || 1)) })));
-  w.append(el('div', { class: 'row' }, el('label', {}, 'Fill'), colorEl(s.fill || '#000000', (v) => ch('fill', v), (v) => { s.fill = v; L.touch(); d.invalidate(); }), checkEl('None', !s.fill, (v) => ch('fill', v ? null : app.fg))));
-  w.append(el('div', { class: 'row' }, el('label', {}, 'Stroke'), colorEl(s.stroke || '#000000', (v) => ch('stroke', v), (v) => { s.stroke = v; L.touch(); d.invalidate(); }), checkEl('None', !s.stroke, (v) => ch('stroke', v ? null : '#000000'))));
-  w.append(sliderRow({ label: 'Stroke width', value: s.strokeWidth || 0, min: 0, max: 200, onInput: (v) => { s.strokeWidth = v; L.touch(); d.invalidate(); }, onChange: (v) => ch('strokeWidth', v) }));
-  if (s.shape === 'rect') w.append(sliderRow({ label: 'Corner radius', value: s.radius || 0, min: 0, max: 1000, onInput: (v) => { s.radius = v; L.touch(); d.invalidate(); }, onChange: (v) => ch('radius', v) }));
-  if (s.shape === 'polygon' || s.shape === 'star') w.append(sliderRow({ label: s.shape === 'star' ? 'Points' : 'Sides', value: s.sides || 5, min: 3, max: 64, onInput: (v) => { s.sides = v; L.touch(); d.invalidate(); }, onChange: (v) => ch('sides', v) }));
-  if (s.shape === 'star') w.append(sliderRow({ label: 'Indent', value: Math.round((s.inner ?? .5) * 100), min: 1, max: 99, unit: '%', onInput: (v) => { s.inner = v / 100; L.touch(); d.invalidate(); }, onChange: (v) => ch('inner', v / 100) }));
-  transformRows(w, d, L);
-}
 function fillProps(w, d, L) {
   const f = L.data;
   const commit = debounce(() => d.commit('Fill Layer', 'adjust'), 350);

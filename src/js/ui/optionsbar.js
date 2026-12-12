@@ -6,6 +6,7 @@ import { tools } from '../tools/base.js';
 import { selectEl, checkEl, numField, showMenu, colorEl } from './common.js';
 import { GRADIENT_PRESETS, gradientCSS } from '../doc/gradient.js';
 import { BLEND_MODES } from '../doc/blend.js';
+import { installShapeOptions, DIST_ITEMS } from './shapeoptions.js';
 
 const o = (id) => app.opts[id];
 const set = (id, k, v) => { app.opts[id][k] = v; app.emit('opts', id, k); saveOpts(); };
@@ -87,6 +88,7 @@ function transformBar(tr) {
 const builders = {
   move: (id) => [chk(id, 'autoSelect', 'Auto-Select:'), sel(id, 'autoTarget', [['layer', 'Layer'], ['group', 'Group']]), sep(),
     ...[['alignLeft', 'left'], ['alignCenterH', 'hcenter'], ['alignRight', 'right'], ['alignTop', 'top'], ['alignMiddleV', 'vcenter'], ['alignBottom', 'bottom']].map(([ic, a]) => el('button', { class: 'ibtn', title: 'Align ' + a, html: ICONS[ic], onclick: () => cmd('align', a) })),
+    ...DIST_ITEMS.map(([a, title, ic]) => el('button', { class: 'ibtn', title, html: ICONS[ic], onclick: () => cmd('distribute', a) })),
     sep(), el('button', { class: 'btn quiet', onclick: () => cmd('freeTransform') }, el('span', { class: 'ico', html: ICONS.transform }), 'Transform')],
   marqueeRect: (id) => [selModes(id), sep(), num(id, 'feather', 'Feather:', 0, 1000, 'px'), chk(id, 'antiAlias', 'Anti-alias'), sep(), sel(id, 'style', [['normal', 'Normal'], ['fixedRatio', 'Fixed Ratio'], ['fixedSize', 'Fixed Size']], 'Style:'),
     ...(o(id).style === 'fixedRatio' ? [num(id, 'ratioW', 'W:', 0.01, 1000, '', 40, .01), num(id, 'ratioH', 'H:', 0.01, 1000, '', 40, .01)] : o(id).style === 'fixedSize' ? [num(id, 'fixedW', 'W:', 1, 30000, 'px'), num(id, 'fixedH', 'H:', 1, 30000, 'px')] : []), sep(), ...selActions()],
@@ -128,31 +130,16 @@ const builders = {
     return [fontSel, style, size, sep(), al('left', 'textLeft'), al('center', 'textCenter'), al('right', 'textRight'), sep(), lbl('Color:', col), numField({ label: 'Tracking:', value: d.tracking || 0, min: -1000, max: 10000, width: 50, onChange: (v) => { set(id, 'tracking', v); app.emit('typeopt', 'tracking', v); } }),
       el('span', { class: 'grow' }), ...(editing ? [el('button', { class: 'ibtn', html: ICONS.cancel, title: 'Cancel', onclick: () => { const ed = tools.type.editing; if (ed) { ed.layer.data = JSON.parse(ed.orig); tools.type.commitEdit(); } } }), el('button', { class: 'ibtn', html: ICONS.check, title: 'Commit (Ctrl+Enter)', onclick: () => tools.type.commitEdit() })] : [])];
   },
-  rectShape: (id) => shapeBar(id), ellipseShape: (id) => shapeBar(id), triangleShape: (id) => shapeBar(id), polygonShape: (id) => shapeBar(id), starShape: (id) => shapeBar(id),
   lineShape: (id) => [lbl('Stroke:', colorEl(o(id).fill || app.fg, (v) => set(id, 'fill', v))), num(id, 'lineWeight', 'Weight:', 1, 1000, 'px')],
   hand: () => [el('button', { class: 'btn', onclick: () => cmd('zoom100') }, '100%'), el('button', { class: 'btn', onclick: () => cmd('fitOnScreen') }, 'Fit Screen'), el('button', { class: 'btn', onclick: () => cmd('fillScreen') }, 'Fill Screen')],
   zoom: (id) => [el('button', { class: 'ibtn', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M7.5 10.5h6M10.5 7.5v6"/></svg>', title: 'Zoom in', onclick: () => cmd('zoomIn') }), el('button', { class: 'ibtn', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M7.5 10.5h6"/></svg>', title: 'Zoom out', onclick: () => cmd('zoomOut') }), chk(id, 'scrubby', 'Scrubby Zoom'), sep(), el('button', { class: 'btn', onclick: () => cmd('zoom100') }, '100%'), el('button', { class: 'btn', onclick: () => cmd('fitOnScreen') }, 'Fit Screen'), el('button', { class: 'btn', onclick: () => cmd('fillScreen') }, 'Fill Screen')],
 };
-const penMode = (id) => sel(id, 'mode', [['shape', 'Shape'], ['path', 'Path']]);
-const pathOps = () => [el('span', { style: { color: 'var(--text2)' } }, 'Make:'), el('button', { class: 'btn', onclick: () => cmd('pathToSelectionDialog') }, 'Selection…'), el('button', { class: 'btn', onclick: () => cmd('addVectorMask', 'path') }, 'Mask'), el('button', { class: 'btn', onclick: () => cmd('fillPath') }, 'Fill'), el('button', { class: 'btn', onclick: () => cmd('strokePathDialog') }, 'Stroke…')];
-const penShapeOpts = (id) => o(id).mode === 'shape' ? [lbl('Fill:'), colorEl(o(id).fill || app.fg, (v) => set(id, 'fill', v)), lbl('Stroke:'), colorEl(o(id).stroke || '#000000', (v) => set(id, 'stroke', v)), checkEl('', !!o(id).stroke, (v) => set(id, 'stroke', v ? (o(id).stroke || '#000000') : null)), num(id, 'strokeWidth', '', 0, 1000, 'px', 44)] : pathOps();
-builders.pen = (id) => [penMode(id), sep(), ...penShapeOpts(id), sep(), chk(id, 'rubberBand', 'Rubber Band'), chk(id, 'autoAddDelete', 'Auto Add/Delete')];
-builders.freeformPen = (id) => [penMode(id), sep(), num(id, 'fit', 'Curve Fit:', 0.5, 10, 'px', 44, 0.5), sep(), ...pathOps()];
 builders.addAnchor = () => [el('span', { style: { color: 'var(--text2)' } }, 'Click a path segment to add an anchor point.')];
 builders.deleteAnchor = () => [el('span', { style: { color: 'var(--text2)' } }, 'Click an anchor point to delete it.')];
 builders.convertPoint = () => [el('span', { style: { color: 'var(--text2)' } }, 'Click an anchor to toggle smooth/corner, drag a handle to break it.')];
-builders.pathSelect = () => [...pathOps(), sep(), el('span', { style: { color: 'var(--text2)' } }, 'Alt-drag duplicates a path. Delete removes it.')];
-builders.directSelect = () => [...pathOps(), sep(), el('span', { style: { color: 'var(--text2)' } }, 'Drag anchors/handles. Alt-drag a handle breaks the curve.')];
 builders.artboardTool = (id) => [lbl('Background:'), sel(id, 'bg', [['#ffffff', 'White'], ['#000000', 'Black'], ['transparent', 'Transparent']]), sep(), el('button', { class: 'btn', onclick: () => cmd('newArtboard') }, 'New Artboard…'), el('button', { class: 'btn', onclick: () => cmd('artboardFromLayers') }, 'From Layers'), el('button', { class: 'btn', onclick: () => cmd('exportArtboards') }, 'Export Artboards…')];
 builders.marqueeEllipse = builders.marqueeRect; builders.marqueeRow = (id) => [selModes(id)]; builders.marqueeCol = builders.marqueeRow; builders.polyLasso = builders.lasso; builders.burn = builders.dodge;
 
-function shapeBar(id) {
-  const t = o(id);
-  const fill = el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px' } }, lbl('Fill:'), colorEl(t.fill || app.fg, (v) => set(id, 'fill', v)), checkEl('None', t.noFill, (v) => set(id, 'noFill', v)));
-  const stroke = el('div', { style: { display: 'flex', alignItems: 'center', gap: '4px' } }, lbl('Stroke:'), colorEl(t.stroke || '#000000', (v) => set(id, 'stroke', v)), checkEl('', !!t.stroke, (v) => set(id, 'stroke', v ? (t.stroke || '#000000') : null)));
-  const extra = id === 'rectShape' ? [num(id, 'radius', 'Radius:', 0, 5000, 'px')] : id === 'polygonShape' ? [num(id, 'sides', 'Sides:', 3, 100, '')] : id === 'starShape' ? [num(id, 'sides', 'Points:', 3, 100, ''), num(id, 'inner', 'Indent:', 1, 99, '%')] : [];
-  return [lbl('Shape'), sep(), fill, stroke, num(id, 'strokeWidth', '', 0, 1000, 'px', 44), sep(), ...extra];
-}
 function btnToggle(id, k, icon, title) { const b = el('button', { class: 'ibtn' + (o(id)[k] ? ' on' : ''), title, html: ICONS[icon] }); b.onclick = () => { set(id, k, !o(id)[k]); b.classList.toggle('on', o(id)[k]); }; return b; }
 function gradIcon(type) {
   const css = { linear: 'linear-gradient(90deg,#000,#fff)', radial: 'radial-gradient(#fff,#000)', angle: 'conic-gradient(#fff,#000)', reflected: 'linear-gradient(90deg,#000,#fff,#000)', diamond: 'radial-gradient(closest-side,#fff,#000)' }[type];
@@ -164,6 +151,8 @@ function gradPicker(id) {
   b.onclick = () => { const r = b.getBoundingClientRect(); showMenu(GRADIENT_PRESETS.map((g, k) => ({ label: g.name, check: k === o(id).preset, run: () => { set(id, 'preset', k); render(); } })), r.left, r.bottom + 2); };
   return b;
 }
+
+installShapeOptions(builders, { o, set, num, sep, lbl, sel, chk, numField, render: () => render() });
 
 let rootEl;
 export function render() {

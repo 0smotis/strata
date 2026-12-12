@@ -11,7 +11,7 @@ export const TOOL_GROUPS = [
   ['crop'], ['eyedropper'], '-',
   ['spotHeal', 'removeTool', 'heal', 'redEye'], ['brush', 'pencil'], ['clone'], ['historyBrush'], ['eraser', 'magicEraser'], ['gradient', 'bucket'],
   ['blurTool', 'sharpenTool', 'smudge'], ['dodge', 'burn', 'sponge'], '-',
-  ['pen', 'freeformPen', 'addAnchor', 'deleteAnchor', 'convertPoint'], ['type'], ['pathSelect', 'directSelect'], ['rectShape', 'ellipseShape', 'triangleShape', 'polygonShape', 'starShape', 'lineShape'], '-',
+  ['pen', 'freeformPen', 'curvaturePen', 'addAnchor', 'deleteAnchor', 'convertPoint'], ['type'], ['pathSelect', 'directSelect'], ['rectShape', 'ellipseShape', 'triangleShape', 'polygonShape', 'starShape', 'lineShape', 'customShape'], '-',
   ['hand'], ['zoom'],
 ];
 export const groupOf = (id) => TOOL_GROUPS.find(g => Array.isArray(g) && g.includes(id));

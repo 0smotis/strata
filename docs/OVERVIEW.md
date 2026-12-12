@@ -27,7 +27,7 @@ Work now continues in the "Strata PS Clone" project, one thread per roadmap item
 
 **Documents and layers.** Pixel, type, shape, fill (solid and gradient), adjustment, group and Smart Object layers. Layer masks, vector masks, clipping masks, 27 blend modes, opacity and fill, locks, colour tags. Layer styles: Drop Shadow, Inner Shadow, Outer Glow, Stroke, Color Overlay, Gradient Overlay. Snapshot-based history (50 states by default, adjustable) with snapshots. Artboards.
 
-**Tools (about 50).** Move, Artboard, the four marquees, Lasso, Polygonal Lasso, Magic Wand, Quick Selection, Object Selection, Crop, Eyedropper, Brush, Pencil, Eraser, Magic Eraser, Clone Stamp, History Brush, Healing Brush, Spot Healing Brush, Remove, Red Eye, Blur, Sharpen, Smudge, Dodge, Burn, Sponge, Gradient, Paint Bucket, Horizontal Type, Pen, Freeform Pen, Add/Delete Anchor, Convert Point, Path Selection, Direct Selection, Rectangle, Ellipse, Triangle, Polygon, Line, Hand, Zoom. Free Transform, Transform Selection, Warp (15 presets plus custom grid), Puppet Warp, Perspective Warp.
+**Tools (about 50).** Move, Artboard, the four marquees, Lasso, Polygonal Lasso, Magic Wand, Quick Selection, Object Selection, Crop, Eyedropper, Brush, Pencil, Eraser, Magic Eraser, Clone Stamp, History Brush, Healing Brush, Spot Healing Brush, Remove, Red Eye, Blur, Sharpen, Smudge, Dodge, Burn, Sponge, Gradient, Paint Bucket, Horizontal Type, Pen, Freeform Pen, Curvature Pen, Add/Delete Anchor, Convert Point, Path Selection, Direct Selection, Rectangle, Ellipse, Triangle, Polygon, Star, Line, Custom Shape (with a Shapes panel and an original shape library), Hand, Zoom. Shapes have live properties, path operations and stroke options (P1.5). Free Transform, Transform Selection, Warp (15 presets plus custom grid), Puppet Warp, Perspective Warp.
 
 **Selections.** Select and Mask, Color Range, Modify (border, smooth, expand, contract, feather), Grow, Similar, Quick Mask, path to selection and back.
 
@@ -59,7 +59,7 @@ Carried over from the original thread:
 Found while mapping the code for this document:
 
 5. **Layer styles.** Bevel & Emboss, Inner Glow, Satin and Pattern Overlay are missing.
-6. **Tools.** No Magnetic Lasso, Patch, Content-Aware Move, Mixer Brush, Color Replacement, Pattern Stamp, Background Eraser, Art History Brush, Vertical Type, Curvature Pen, Custom Shape, Slice, Frame, Rotate View, Ruler, Note or Count tools.
+6. **Tools.** No Magnetic Lasso, Patch, Content-Aware Move, Mixer Brush, Color Replacement, Pattern Stamp, Background Eraser, Art History Brush, Vertical Type, Slice, Frame, Rotate View, Ruler, Note or Count tools.
 7. **Filters.** No Filter Gallery, Blur Gallery, Lens Blur, Lens Correction, Adaptive Wide Angle or Vanishing Point.
 8. **Type.** Single horizontal type tool only. No paragraph panel, text on a path or warp text.
 9. **Test harness.** Fixed by F0.2: `npm test`, `npm run test:e2e` and a CI workflow on pull requests (Ubuntu and Windows).
