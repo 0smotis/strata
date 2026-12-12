@@ -85,7 +85,8 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `smart.js` | Smart Objects: convert, edit contents, replace and export contents, Smart Filter blending. |
 | `artboard.js` | Artboards and export of artboards to files. |
 | `mode.js` | Image modes (Grayscale, Indexed, Bitmap, CMYK proof, Lab), Proof Colors and Gamut Warning post-processing (`postProcessComposite`). |
-| `actions.js` | Actions: recordable command list, recording wrapper, default action set, playback, batch. Imports the modules above so it wraps their commands after they exist. |
+| `actions.js` | Actions: recordable command list, recording wrapper, default action set, playback (optionally as one history state, or on the subject or background only), hover preview (`previewAction`, `endPreview`, `commitPreview`), batch, and the action-only commands `adjustmentLayerApply` and `guideLayoutApply` used by the Essentials presets. Imports the modules above so it wraps their commands after they exist. |
+| `actionlib.js` | Pure data and functions for the Actions panel, safe to import in Node: the Essentials presets and categories, which steps can run in a preview (`NO_PREVIEW`, `canPreviewSteps`), action search (`searchActions`, with stop words and synonyms), guide layouts and resize targets. |
 | `timeline.js` | Frame animation: frames, tweening, GIF and video export. |
 | `workspaces.js` | Opens the Camera Raw, Puppet/Perspective/Warp and Neural Filters workspaces and applies their results. |
 
@@ -132,7 +133,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `toolbar.js` | Toolbar with tool groups and flyouts. |
 | `optionsbar.js` | Context-sensitive options bar for every tool. |
 | `panels/index.js` | Panel dock: tabbed panel groups, panel width resizing, `initPanels`. |
-| `panels/<name>.js` | One file per panel: `color`, `swatches`, `navigator`, `info`, `histogram`, `properties`, `adjustments`, `brushsettings`, `layers`, `channels`, `paths`, `history`, `actions`. Each exports a `<name>Panel(body)` mount function. `layers.js` also exports `layerContextMenu` and `adjMenuItems`; `adjustments.js` exports `ADJ_ICON`. |
+| `panels/<name>.js` | One file per panel: `color`, `swatches`, `navigator`, `info`, `histogram`, `properties`, `adjustments`, `brushsettings`, `layers`, `channels`, `paths`, `history`, `actions` (Essentials and Yours tabs, search, categories, button and list views, hover preview, and the Classic Actions list behind a menu item; it injects its own small stylesheet). Each exports a `<name>Panel(body)` mount function. `layers.js` also exports `layerContextMenu` and `adjMenuItems`; `adjustments.js` exports `ADJ_ICON`. |
 | `adjui.js` | Editors for each adjustment (Properties panel and destructive dialogs). |
 | `dialogs/<name>.js` | One file per dialog: `newdoc`, `imagesize`, `canvassize`, `filter` (generic filter dialog with live preview), `adjustment` (destructive adjustment dialog), `colorpicker`, `layerstyle`, `liquify`, `preferences` (also `updateStatusText`), `export`, `shortcuts`. |
 | `cameraraw.js` | Camera Raw workspace. |
@@ -156,11 +157,11 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | Path | Role |
 | --- | --- |
 | `test/run-engine.mjs` | `npm test`. Runs every `test/engine/*.test.mjs` in its own Node process and fails if any file fails. Arguments filter by file name. |
-| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`, and `aibackends` (capability checks and each backend's request shape, with a stub `fetch`). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
+| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`, `aibackends` (capability checks and each backend's request shape, with a stub `fetch`), and `actions` (the Actions library in `commands/actionlib.js`). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
 | `test/e2e/run.cjs` | `npm run test:e2e`. Runs each flow in `FLOWS` through `smoke.cjs`, one fresh app per flow, and fails if any flow fails. Arguments filter by flow name. On Linux without a display it re-runs itself under `xvfb-run -a`. |
 | `test/e2e/smoke.cjs` | Playwright launcher for Electron. Starts the app from source with a temporary `--user-data-dir`, blocks model hosts unless `STRATA_E2E_NETWORK=1`, runs one flow file, and exits non-zero on a thrown error, a failed check, an uncaught page error, or a console error other than expected offline noise. |
 | `test/e2e/lib.cjs` | Shared settings (`OUT`, `NETWORK`, `FIXTURES`, the offline-noise pattern) and `checker(errs, tag)`, the assertion helper flows use. |
-| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `genbackends.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
+| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `genbackends.cjs`, `actions.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
 | `test/e2e/pk.cjs` | Start check for a packaged build. Run by hand: `node test/e2e/pk.cjs [path-to-exe]`. Not part of `test:e2e`. |
 | `test/fixtures/images/` | Public-domain and CC0 sample photos from scikit-image used by the Neural Filters flow. Licences in its README. |
 | `.github/workflows/ci.yml` | Runs `npm test` and `npm run test:e2e` on Ubuntu (under xvfb) and Windows for every pull request into `main` and every push to `main`. Uploads screenshots when a run fails. |
@@ -182,6 +183,8 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 **A dialog.** Create `ui/dialogs/<name>.js` exporting an async function that resolves to the chosen values (or `null` on Cancel), built with `modal` and the widgets from `ui/common.js`.
 
 **A heavy computation.** Put the maths in `engine/` as a pure function, call it through a worker, and show progress with `withBusy`.
+
+**An Essentials action.** Add an entry to `ESSENTIALS` in `commands/actionlib.js` with an `id` starting `ess-`, an `icon` from `icons.js`, a `category`, `name`, `description`, search `keywords` and `steps` (`{ cmd, args }` using registered commands). Set `scopable: true` if Apply on Subject or Background makes sense. Prefer adjustment layers (`adjustmentLayerApply`) or work on a duplicate so presets stay non-destructive. The Node test checks that every command, filter and adjustment named in a preset exists. A step that writes files, uses an AI model or can open a dialog must be listed in `NO_PREVIEW`.
 
 **A test.** An engine change gets checks in the matching `test/engine/*.test.mjs` (or a new `<module>.test.mjs`, which `npm test` picks up by itself). A user-facing feature gets an Electron flow: a new `test/e2e/<name>.cjs` exporting `async (win, OUT, errs) => {}` that uses `checker(errs, '<name>')` from `lib.cjs`, added to `FLOWS` in `test/e2e/run.cjs`. Flows must pass offline: model downloads are blocked by default, so test AI features through their graceful failure or a stand-in model.
 
