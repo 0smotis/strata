@@ -37,7 +37,7 @@ Work now continues in the "Strata PS Clone" project, one thread per roadmap item
 
 **Retouching.** Content-Aware Fill (PatchMatch based), healing in Content-Aware, Proximity Match and Texture modes.
 
-**AI.** On device through Transformers.js and ONNX Runtime Web: Select Subject, Remove Background, Select Sky, Object Selection, Remove tool (LaMa, with Content-Aware fallback). Generative Fill and Generative Expand use the on-device fill for an empty prompt, and a user-chosen backend for prompts: local Stable Diffusion server, Stability AI, or OpenAI (keys stored encrypted).
+**AI.** On device through Transformers.js and ONNX Runtime Web: Select Subject, Remove Background, Select Sky, Object Selection, Remove tool (LaMa, with Content-Aware fallback). Generative Fill and Generative Expand use the on-device fill for an empty prompt, and a user-chosen backend for prompts. Image backends: local Stable Diffusion server, Stability AI, OpenAI, Google Gemini. Text (LLM) backends: OpenAI, Google Gemini, Anthropic Claude, or a local server such as Ollama. Each backend declares what it can do (fill, edit by instruction, image to image, reference images, upscale, text); keys are stored encrypted.
 
 **Smart Objects.** Convert, Place Embedded, Edit Contents in a tab, Replace and Export Contents, Smart Filters with on/off, re-edit and blending options.
 
@@ -71,7 +71,7 @@ The full gap list, turned into work items, is in [ROADMAP.md](ROADMAP.md).
 
 - **Windows.** Every build was tested on Linux in the same Electron version. Nobody has reported a Windows test of the 0.3.0 installer or of auto-update.
 - **Model-download AI.** Select Subject, Remove Background, Select Sky, the Remove tool, Depth Blur, Super Zoom and AI JPEG cleanup have never run against real downloaded models. Only graceful failure and stand-in models were tested.
-- **Hosted generative backends.** Stability AI and OpenAI calls were not exercised with real keys.
+- **Hosted generative backends.** Stability AI, OpenAI, Google Gemini and Anthropic calls were not exercised with real keys; only their request shape is tested against a stub. Local Stable Diffusion and local LLM servers are tested against a mock server, not a real one.
 
 Verified on 2026-12-11 in this project: all five engine test files pass (1,535 checks), and all 13 Electron end-to-end flows pass on Linux under xvfb (F0.2). From F0.2 on, CI also runs both on a Windows runner, from source rather than the installer.
 
