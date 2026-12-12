@@ -17,11 +17,28 @@ function getWorker() {
 }
 export async function retouch(op, args, onProgress) {
   const w = getWorker();
-  if (!w) { const m = await import('./inpaint.js'); const fn = { inpaint: m.inpaint, spotHeal: m.spotHeal, heal: m.heal, findSourceOffset: m.findSourceOffset }[op]; return op === 'heal' ? fn(args.target, args.source, args.mask, args.opts) : fn(args.img, args.mask, args.opts); }
+  if (!w) return runLocal(op, args, onProgress);
   const id = seq++;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject, onProgress });
     const transfer = [];
     w.postMessage({ id, op, args }, transfer);
   });
+}
+
+// Main-thread fallback when workers are unavailable.
+async function runLocal(op, args, onProgress) {
+  const m = await import('./inpaint.js');
+  const o = { ...(args.opts || {}), onProgress };
+  switch (op) {
+    case 'heal': return m.heal(args.target, args.source, args.mask, args.opts);
+    case 'inpaint': return m.inpaint(args.img, args.mask, o);
+    case 'spotHeal': return m.spotHeal(args.img, args.mask, o);
+    case 'findSourceOffset': return m.findSourceOffset(args.img, args.mask, args.opts);
+    case 'patchHeal': return m.patchHeal(args.img, args.mask, args.sx, args.sy, args.opts);
+    case 'contentAwarePatch': return m.contentAwarePatch(args.img, args.mask, args.sx, args.sy, o);
+    case 'contentAwareFill': return m.contentAwareFill(args.img, args.mask, o);
+    case 'contentAwareScale': { const r = await import('./retarget.js'); return r.contentAwareScale(args.img, args.width, args.height, o); }
+    default: throw new Error(`retouch: unknown op "${op}"`);
+  }
 }

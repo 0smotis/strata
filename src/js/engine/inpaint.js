@@ -1612,3 +1612,241 @@ export function spotHeal(img, mask, opts = {}) {
   }
   return compose(img, rect, opts);
 }
+
+// ============================================================================
+// public: Patch tool, Content-Aware Move and the Content-Aware Fill workspace (P1.2)
+// ============================================================================
+
+// Image shifted so that out(p) = img(p + (sx, sy)); pixels that fall outside are clamped to the edge.
+function shiftedImage(img, sx, sy) {
+  const W = img.width, H = img.height, s = img.data;
+  const out = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    const yy = clampI(y + sy, 0, H - 1);
+    for (let x = 0; x < W; x++) {
+      const xx = clampI(x + sx, 0, W - 1);
+      const o = (y * W + x) * 4, i = (yy * W + xx) * 4;
+      out[o] = s[i]; out[o + 1] = s[i + 1]; out[o + 2] = s[i + 2]; out[o + 3] = s[i + 3];
+    }
+  }
+  return { data: out, width: W, height: H };
+}
+
+/**
+ * Patch tool, Normal mode. The pixels under `mask` are replaced by the pixels at mask + (sx, sy),
+ * healed into the surroundings (Healing Brush blend).
+ *   Source mode:      mask = selection,           (sx, sy) = drag offset
+ *   Destination mode: mask = selection + offset,  (sx, sy) = -drag offset
+ * opts: { transparent: false, diffusion: 1..7 (5) }
+ * Returns a full-size RGBA Uint8ClampedArray.
+ */
+export function patchHeal(img, mask, sx, sy, opts = {}) {
+  const W = img.width, H = img.height;
+  const bb = maskBBox(mask, W, H);
+  if (!bb) return new Uint8ClampedArray(img.data);
+  const src = shiftedImage(img, Math.round(sx), Math.round(sy));
+  const cycles = 3 + clampI(Math.round(opts.diffusion ?? 5), 1, 7);
+  const rect = healCore(img.data, src.data, 0, W, H, mask, bb, { cycles });
+  if (opts.transparent) {
+    // blend the source texture over the target instead of replacing it
+    for (let y = 0; y < rect.h; y++) for (let x = 0; x < rect.w; x++) {
+      const gi = ((y + rect.y) * W + x + rect.x) * 4, oi = (y * rect.w + x) * 4;
+      for (let k = 0; k < 3; k++) rect.data[oi + k] = (rect.data[oi + k] + img.data[gi + k]) / 2;
+    }
+  }
+  return compose(img, rect, {});
+}
+
+/**
+ * Content-aware placement shared by the Patch tool (Content-Aware mode) and the Content-Aware Move tool.
+ * The pixels under `mask` become img(p + (sx, sy)); the edge of the placed patch is then re-synthesised
+ * so it blends with its new surroundings.
+ * opts:
+ *   structure  1..7 (4): how strictly the patch keeps its own pixels. 7 re-synthesises only a thin edge,
+ *              1 a wide band.
+ *   color      0..10 (0): how much the patch colour is adapted to the surroundings (harmonic membrane).
+ *   fillMask   Uint8Array: extra area to fill with content-aware fill first (the hole Content-Aware Move
+ *              leaves behind in Move mode).
+ *   seed, onProgress
+ * Returns a full-size RGBA Uint8ClampedArray.
+ */
+export function contentAwarePatch(img, mask, sx, sy, opts = {}) {
+  const W = img.width, H = img.height, n = W * H;
+  sx = Math.round(sx); sy = Math.round(sy);
+  const bb = maskBBox(mask, W, H);
+  if (!bb) return new Uint8ClampedArray(img.data);
+  const structure = clampI(Math.round(opts.structure ?? 4), 1, 7);
+  const colorAmt = clampI(opts.color ?? 0, 0, 10) / 10;
+  const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
+  const shifted = shiftedImage(img, sx, sy);
+  const work = { data: new Uint8ClampedArray(img.data), width: W, height: H };
+  const d = work.data;
+  // 1. place the patch
+  for (let i = 0; i < n; i++) {
+    const m = mask[i];
+    if (!m) continue;
+    const a = m / 255, k = i * 4;
+    for (let c = 0; c < 4; c++) d[k + c] = d[k + c] + (shifted.data[k + c] - d[k + c]) * a;
+  }
+  // 2. Move mode: fill the vacated area (excluding where the patch now sits)
+  if (opts.fillMask) {
+    const hole = new Uint8Array(n);
+    let any = false;
+    for (let i = 0; i < n; i++) if (opts.fillMask[i] > 0 && mask[i] < 128) { hole[i] = 255; any = true; }
+    if (any) {
+      const src = new Uint8Array(n);
+      for (let i = 0; i < n; i++) src[i] = hole[i] || mask[i] > 0 ? 0 : 255;
+      const r = inpaintCore(work, hole, { seed: opts.seed, sourceMask: src, onProgress: onProgress ? (f) => onProgress(f * 0.5) : null });
+      if (r) work.data.set(compose(work, r, {}));
+    }
+  }
+  // 3. colour adaptation: heal the patch towards its surroundings
+  if (colorAmt > 0) {
+    const hm = new Uint8Array(n);
+    for (let i = 0; i < n; i++) hm[i] = mask[i] > 127 ? 255 : 0;
+    const hb = maskBBox(hm, W, H);
+    if (hb) {
+      const rect = healCore(work.data, shifted.data, 0, W, H, hm, hb, { cycles: 8 });
+      for (let y = 0; y < rect.h; y++) for (let x = 0; x < rect.w; x++) {
+        const gi = (y + rect.y) * W + x + rect.x;
+        if (!hm[gi]) continue;
+        const gp = gi * 4, oi = (y * rect.w + x) * 4;
+        for (let c = 0; c < 3; c++) d[gp + c] = d[gp + c] + (rect.data[oi + c] - d[gp + c]) * colorAmt;
+      }
+    }
+  }
+  // 4. re-synthesise a band around the patch edge
+  const size = Math.max(bb.x1 - bb.x0 + 1, bb.y1 - bb.y0 + 1);
+  const inner = Math.max(2, Math.round(size * (8 - structure) * 0.03));
+  const outer = 2;
+  const sel = new Uint8Array(n);
+  for (let i = 0; i < n; i++) sel[i] = mask[i] > 127 ? 1 : 0;
+  const grown = dilate(sel, W, H, outer);
+  const shrunk = erode(sel, W, H, inner);
+  const band = new Uint8Array(n);
+  let anyBand = false;
+  for (let i = 0; i < n; i++) if (grown[i] && !shrunk[i]) { band[i] = 255; anyBand = true; }
+  if (anyBand) {
+    const r = inpaintCore(work, band, {
+      seed: opts.seed, colorAdaptation: 0.9,
+      contextMargin: Math.max(24, inner * 3),
+      onProgress: onProgress ? (f) => onProgress(0.5 + f * 0.5) : null,
+    });
+    if (r) work.data.set(compose(work, r, {}));
+  }
+  if (onProgress) onProgress(1);
+  return work.data;
+}
+
+// ---- Content-Aware Fill workspace: rotation, scale and mirror adaptation by source augmentation ----
+
+const ROTATION_ANGLES = {
+  none: [],
+  low: [-10, 10],
+  medium: [-20, -10, 10, 20],
+  high: [-45, -30, -15, 15, 30, 45],
+  full: [30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330],
+};
+const COLOR_ADAPTATION = {
+  none: { colorAdaptation: 0 },
+  default: { colorAdaptation: 0.9, maxColorShift: 40 },
+  high: { colorAdaptation: 1, maxColorShift: 70 },
+  veryHigh: { colorAdaptation: 1, maxColorShift: 110 },
+};
+
+// Rotates/scales/mirrors a source tile about its centre. Returns {data, valid, width, height}.
+function transformTile(tile, valid, tw, th, angleDeg, scale, mirror) {
+  const a = (angleDeg * Math.PI) / 180, ca = Math.cos(a), sa = Math.sin(a);
+  const ow = Math.max(1, Math.ceil((Math.abs(tw * ca) + Math.abs(th * sa)) * scale));
+  const oh = Math.max(1, Math.ceil((Math.abs(tw * sa) + Math.abs(th * ca)) * scale));
+  const out = new Uint8ClampedArray(ow * oh * 4), ov = new Uint8Array(ow * oh);
+  const cx = tw / 2, cy = th / 2, ocx = ow / 2, ocy = oh / 2;
+  for (let y = 0; y < oh; y++) for (let x = 0; x < ow; x++) {
+    const dx = (x + 0.5 - ocx) / scale, dy = (y + 0.5 - ocy) / scale;
+    let u = dx * ca + dy * sa + cx, v = -dx * sa + dy * ca + cy;
+    if (mirror) u = tw - u;
+    const ui = Math.floor(u), vi = Math.floor(v);
+    if (ui < 0 || vi < 0 || ui >= tw || vi >= th) continue;
+    const si = vi * tw + ui;
+    if (!valid[si]) continue;
+    const o = y * ow + x;
+    ov[o] = 255;
+    out[o * 4] = tile[si * 4]; out[o * 4 + 1] = tile[si * 4 + 1]; out[o * 4 + 2] = tile[si * 4 + 2]; out[o * 4 + 3] = tile[si * 4 + 3];
+  }
+  return { data: out, valid: ov, width: ow, height: oh };
+}
+
+/**
+ * Content-Aware Fill with the workspace's settings.
+ * @param img   image (usually a crop around the selection)
+ * @param mask  Uint8Array: >0 = fill
+ * opts:
+ *   sourceMask   Uint8Array: >127 = may be sampled (the green sampling area). Default: all but the hole.
+ *   colorAdaptation 'none' | 'default' | 'high' | 'veryHigh'   (default 'default')
+ *   rotation     'none' | 'low' | 'medium' | 'high' | 'full'    (default 'none')
+ *   scale        boolean: also sample scaled copies (80% and 125%)
+ *   mirror       boolean: also sample horizontally mirrored copies
+ *   seed, onProgress, maxWorkingPixels
+ * Transformed copies of the sampling area are laid out beside the image, so the fill can pick
+ * rotated, scaled or mirrored patches. Returns a full-size RGBA Uint8ClampedArray of `img`.
+ */
+export function contentAwareFill(img, mask, opts = {}) {
+  const W = img.width, H = img.height, n = W * H;
+  const ca = COLOR_ADAPTATION[opts.colorAdaptation || 'default'] || COLOR_ADAPTATION.default;
+  let sm = opts.sourceMask;
+  if (!sm) { sm = new Uint8Array(n); for (let i = 0; i < n; i++) sm[i] = mask[i] > 0 ? 0 : 255; }
+  else { const s2 = new Uint8Array(n); for (let i = 0; i < n; i++) s2[i] = sm[i] > 127 && !(mask[i] > 0) ? 255 : 0; sm = s2; }
+  const angles = ROTATION_ANGLES[opts.rotation || 'none'] || [];
+  const variants = [];
+  for (const a of angles) variants.push([a, 1, false]);
+  if (opts.scale) { variants.push([0, 0.8, false]); variants.push([0, 1.25, false]); }
+  if (opts.mirror) { variants.push([0, 1, true]); for (const a of angles.slice(0, 4)) variants.push([a, 1, true]); }
+  const base = { colorAdaptation: ca.colorAdaptation, maxColorShift: ca.maxColorShift, seed: opts.seed, onProgress: opts.onProgress, maxWorkingPixels: opts.maxWorkingPixels };
+  if (!variants.length) return inpaint(img, mask, { ...base, sourceMask: sm });
+  const sb = maskBBox(sm, W, H, 127);
+  if (!sb) return inpaint(img, mask, base);
+  // source tile (bbox of the sampling area), capped so the atlas stays a sensible size
+  const tw = sb.x1 - sb.x0 + 1, th = sb.y1 - sb.y0 + 1;
+  const tile = new Uint8ClampedArray(tw * th * 4), tv = new Uint8Array(tw * th);
+  for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) {
+    const gi = (y + sb.y0) * W + x + sb.x0, ti = y * tw + x;
+    tv[ti] = sm[gi] > 127 ? 255 : 0;
+    for (let c = 0; c < 4; c++) tile[ti * 4 + c] = img.data[gi * 4 + c];
+  }
+  const tiles = variants.map(([a, s, m]) => transformTile(tile, tv, tw, th, a, s, m));
+  // shelf layout to the right of the image
+  const gap = 8;
+  const shelfH = Math.max(H, ...tiles.map(t => t.height));
+  let x = W + gap, y = 0, rowH = 0, AW = W, AH = H;
+  const place = [];
+  for (const t of tiles) {
+    if (x + t.width > W + gap + Math.max(W, 2 * tw) && x > W + gap) { x = W + gap; y += rowH + gap; rowH = 0; }
+    place.push({ x, y });
+    x += t.width + gap; rowH = Math.max(rowH, t.height);
+    AW = Math.max(AW, x); AH = Math.max(AH, y + t.height);
+  }
+  AH = Math.max(AH, Math.min(shelfH, AH));
+  let opaque = true;
+  for (let i = 3; i < img.data.length; i += 4) if (img.data[i] !== 255) { opaque = false; break; }
+  const atlas = new Uint8ClampedArray(AW * AH * 4);
+  if (opaque) for (let i = 0; i < AW * AH; i++) { atlas[i * 4] = atlas[i * 4 + 1] = atlas[i * 4 + 2] = 128; atlas[i * 4 + 3] = 255; }
+  const amask = new Uint8Array(AW * AH), asrc = new Uint8Array(AW * AH);
+  for (let yy = 0; yy < H; yy++) {
+    atlas.set(img.data.subarray(yy * W * 4, (yy + 1) * W * 4), yy * AW * 4);
+    for (let xx = 0; xx < W; xx++) { amask[yy * AW + xx] = mask[yy * W + xx]; asrc[yy * AW + xx] = sm[yy * W + xx]; }
+  }
+  tiles.forEach((t, k) => {
+    const p = place[k];
+    for (let yy = 0; yy < t.height; yy++) for (let xx = 0; xx < t.width; xx++) {
+      const ti = yy * t.width + xx;
+      if (!t.valid[ti]) continue;
+      const ai = (yy + p.y) * AW + xx + p.x;
+      asrc[ai] = 255;
+      for (let c = 0; c < 4; c++) atlas[ai * 4 + c] = t.data[ti * 4 + c];
+    }
+  });
+  const res = inpaint({ data: atlas, width: AW, height: AH }, amask, { ...base, sourceMask: asrc, contextMargin: Math.max(AW, AH) });
+  const out = new Uint8ClampedArray(img.data);
+  for (let yy = 0; yy < H; yy++) out.set(res.subarray(yy * AW * 4, (yy * AW + W) * 4), yy * W * 4);
+  return out;
+}
