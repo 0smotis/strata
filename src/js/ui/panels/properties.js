@@ -6,6 +6,7 @@ import { ICONS } from '../../icons.js';
 import { selectEl, checkEl, sliderRow, numField, colorEl } from '../common.js';
 import { GRADIENT_PRESETS } from '../../doc/gradient.js';
 import { renderAdjustmentUI } from '../adjui.js';
+import { editLayerProps, isEditLayer } from '../promptedit.js';
 
 // ---------- Properties ----------
 export function propertiesPanel(body) {
@@ -14,7 +15,7 @@ export function propertiesPanel(body) {
   let lastKey = '';
   const render = (force) => {
     const d = app.doc, L = d?.active;
-    const key = (d?.id || '') + ':' + (L?.id || '') + ':' + (L?.kind || '') + ':' + app.maskEdit + ':' + (L?.data?.type || '') + ':' + (L?.generative ? L.generative.variants.length + ':' + L.generative.index : '') + (L?.mask ? 'm' : '');
+    const key = (d?.id || '') + ':' + (L?.id || '') + ':' + (L?.kind || '') + ':' + app.maskEdit + ':' + (L?.data?.type || '') + ':' + (L?.generative ? L.generative.variants.length + ':' + L.generative.index + ':' + (L.generative.dynamic ? L.generative.dynamic.amount : '') : '') + (L?.mask ? 'm' : '');
     if (!force && key === lastKey) return;
     lastKey = key;
     wrap.innerHTML = '';
@@ -26,7 +27,8 @@ export function propertiesPanel(body) {
     if (L.kind === 'shape') return shapeProps(wrap, d, L);
     if (L.kind === 'fill') return fillProps(wrap, d, L);
     if (L.kind === 'smart') return smartProps(wrap, d, L);
-    if (L.generative) genProps(wrap, d, L);
+    if (isEditLayer(L)) editLayerProps(wrap, d, L, h4);
+    else if (L.generative) genProps(wrap, d, L);
     return pixelProps(wrap, d, L);
   };
   render(true);

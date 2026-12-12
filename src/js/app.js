@@ -19,6 +19,7 @@ import { newDocument } from './doc/document.js';
 import { canvasFromBytes } from './doc/io.js';
 import './ai/ai.js';
 import { initTimeline } from './ui/timeline.js';
+import { renderPromptBar, editLayerBarItems, isEditLayer } from './ui/promptedit.js';
 import { buildPath2D } from './doc/paths.js';
 app._buildPath2D = buildPath2D;
 
@@ -76,12 +77,13 @@ function renderHome() {
 }
 
 // ---------- contextual task bar ----------
-function renderTaskbar() {
+function renderTaskbar(force = false) {
   const tb = $('#taskbar'), d = app.doc;
   if (!d || app.transform || app.modalOpen || app.settings.taskbar === false) { tb.classList.add('hidden'); return; }
-  if (tb.contains(document.activeElement)) return;
+  if (!force && tb.contains(document.activeElement)) return;
   tb.innerHTML = '';
   const B = (label, icon, fn, cls = '') => el('button', { class: 'btn ' + cls, onclick: fn }, icon ? el('span', { class: 'ico', html: ICONS[icon] }) : null, label);
+  if (app.promptEdit && app.promptEdit.open) { delete tb.dataset.prompt; renderPromptBar(tb, B); tb.classList.remove('hidden'); positionTaskbar(); return; }
   if (d.selection) {
     const inp = el('input', { class: 'prompt', placeholder: 'Describe what to generate (optional)', onkeydown: (e) => { e.stopPropagation(); if (e.key === 'Enter') cmd('generativeFill', inp.value); if (e.key === 'Escape') inp.blur(); } });
     tb.append(el('div', { class: 'drag-h' }), B('Generative Fill', 'sparkle', () => { if (tb.dataset.prompt) cmd('generativeFill', inp.value); else { tb.dataset.prompt = '1'; renderTaskbar(); } }, 'gen'));
@@ -96,7 +98,7 @@ function renderTaskbar() {
   } else {
     delete tb.dataset.prompt;
     const L = d.active;
-    if (L && L.kind === 'pixel' && !['brush', 'pencil', 'eraser', 'clone', 'heal', 'spotHeal', 'removeTool'].includes(app.tool)) tb.append(el('div', { class: 'drag-h' }), B('Select subject', 'subject', () => cmd('selectSubject')), B('Remove background', 'removeBg', () => cmd('removeBackground')), el('button', { class: 'ibtn', title: 'More', html: ICONS.more, onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); showMenu([{ label: 'Select Sky', cmd: 'selectSky' }, { label: 'Add Adjustment', sub: () => [{ label: 'Curves…', cmd: 'newAdjustmentLayer', args: ['curves'] }, { label: 'Levels…', cmd: 'newAdjustmentLayer', args: ['levels'] }, { label: 'Hue/Saturation…', cmd: 'newAdjustmentLayer', args: ['hueSaturation'] }, { label: 'Black & White…', cmd: 'newAdjustmentLayer', args: ['blackWhite'] }] }, { label: 'Free Transform', cmd: 'freeTransform' }], r.left, r.bottom + 4); } }));
+    if (L && L.kind === 'pixel' && !['brush', 'pencil', 'eraser', 'clone', 'heal', 'spotHeal', 'removeTool'].includes(app.tool)) tb.append(el('div', { class: 'drag-h' }), B('Prompt to edit', 'sparkle', () => cmd('promptToEdit'), 'gen'), ...(isEditLayer(L) ? editLayerBarItems(L, B) : []), B('Select subject', 'subject', () => cmd('selectSubject')), B('Remove background', 'removeBg', () => cmd('removeBackground')), el('button', { class: 'ibtn', title: 'More', html: ICONS.more, onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); showMenu([{ label: 'Select Sky', cmd: 'selectSky' }, { label: 'Add Adjustment', sub: () => [{ label: 'Curves…', cmd: 'newAdjustmentLayer', args: ['curves'] }, { label: 'Levels…', cmd: 'newAdjustmentLayer', args: ['levels'] }, { label: 'Hue/Saturation…', cmd: 'newAdjustmentLayer', args: ['hueSaturation'] }, { label: 'Black & White…', cmd: 'newAdjustmentLayer', args: ['blackWhite'] }] }, { label: 'Free Transform', cmd: 'freeTransform' }], r.left, r.bottom + 4); } }));
     else { tb.classList.add('hidden'); return; }
   }
   tb.classList.remove('hidden');
@@ -241,6 +243,7 @@ async function boot() {
   app.on('selection', () => { tbPos = null; renderTaskbar(); });
   app.on('transform', renderTaskbar);
   app.on('tool', renderTaskbar);
+  app.on('taskbar', () => renderTaskbar(true));
   app.on('recent', renderHome);
   let boundDoc = null, off = [];
   app.on('doc', (d) => { off.forEach(f => f()); off = []; boundDoc = d; if (!d) return; off.push(d.on('layers', () => { renderTabs(); renderTaskbar(); app.emit('layers-sel'); }), d.on('history', () => { renderTabs(); renderTaskbar(); })); });

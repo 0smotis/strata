@@ -1,6 +1,6 @@
 # Strata: architecture and module map
 
-_Last updated 2026-12-12, against `main` at v0.3.0 plus F0.2 (test and CI harness), F0.3 (big files split), P4.5 (generative backend capabilities) and P1.2 (selection and retouch tools)._
+_Last updated 2026-12-12, against `main` at v0.3.0 plus F0.2 (test and CI harness), F0.3 (big files split), P4.5 (generative backend capabilities) P1.2 (selection and retouch tools) and P4.6 (Prompt to Edit)._
 
 ## Shape of the app
 
@@ -73,7 +73,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `index.js` | Loads every command module and re-exports `MENUS`, `SHORTCUTS`, `allCommandEntries`, `addDoc`, `openPaths`, `placeCanvas`. |
 | `shared.js` | Helpers used by more than one area: `D`/`hasDoc`/`hasLayer`/`hasSel`, document management (`addDoc`, `closeDoc`, `openPaths`, `saveDoc`), `record`, pixel helpers (`imgOf`, `canvasOfImg`, `blendWithSelection`, `cloneLayer`, `mergeInto`, `boundsOf`), `runFilter`, `runAdjustment`, Smart Filters (`smartFilterAdd`, `smartFilterEdit`), `numPrompt`, `smartFromCanvas`, `placeCanvas`, `handleGenErr`. |
 | `file.js` | File menu: new, open, close, save, revert, export, Place Embedded, exit. |
-| `edit.js` | Edit menu: undo/redo, clipboard, Clear, Fill, Stroke, Content-Aware Fill (workspace, or a direct fill when given a settings object), Content-Aware Scale, Generative Fill and Expand, transforms, Preferences, Keyboard Shortcuts. |
+| `edit.js` | Edit menu: undo/redo, clipboard, Clear, Fill, Stroke, Content-Aware Fill (workspace, or a direct fill when given a settings object), Content-Aware Scale, Generative Fill and Expand, Prompt to Edit and Dynamic Layer (registered here, bodies in `ui/promptedit.js`), transforms, Preferences, Keyboard Shortcuts. |
 | `image.js` | Image menu: adjustments, auto corrections, Image Size, Canvas Size, rotation, Crop, Trim, Duplicate, Remove Background. |
 | `layer.js` | Layer menu: new, duplicate, delete, fill and adjustment layers, masks, vector masks, clipping, groups, arrange, align, rasterize, merge, layer styles. |
 | `select.js` | Select menu: All, Deselect, Inverse, Color Range, Subject, Sky, Select and Mask, Modify, Grow, Similar, Quick Mask. |
@@ -142,6 +142,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `contentaware.js` | Content-Aware Fill workspace: sampling view with the Sampling Brush and Lasso, live preview, settings, Output To. Exports `contentAwareFillWorkspace`, `autoSamplingMask`, `CAF_DEFAULTS`. |
 | `warps.js` | Puppet Warp, Perspective Warp and Warp on-canvas workspaces. |
 | `neural.js` | Neural Filters workspace. |
+| `promptedit.js` | Prompt to Edit on the task bar (instruction, model picker of the backends that can edit, Markup buttons), the Markup Brush and Markup Note tools (temporary tools with no toolbar slot; strokes and notes live in `app.promptEdit.markup`, drawn on the overlay, never on a layer), the Dynamic Layer controls for the task bar and the Properties panel, and the bodies of the Prompt to Edit commands. The task bar re-renders on `app.emit('taskbar')`. |
 | `timeline.js` | Timeline strip. |
 
 ### `src/js/ai/`
@@ -153,6 +154,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `select.js` | Select Subject and Remove Background (`briaai/RMBG-1.4` or MODNet), Select Sky (SegFormer ADE). |
 | `remove.js` | Remove tool and empty-prompt Generative Fill: LaMa ONNX with Content-Aware Fill as fallback. |
 | `generate.js` | Everything that calls a generative backend: `generativeFill` (Generative Fill and Expand), and the shared calls later features use: `editImage` (edit by instruction, with reference images), `imageToImage` (with a strength), `upscaleImage`, `textRequest` (LLM, optionally with images). Also `backendInfo`, `backendsThatCan` and `checkCapability`. A call the chosen backend cannot do throws an error with `needsProvider` set before any image is sent; `handleGenErr` in `commands/shared.js` turns that into a dialog with Open Preferences. |
+| `promptedit.js` | Prompt to Edit, Dynamic Layer and Markup. Pure half (tested in Node): `blendFrames` (premultiplied mix between the frames of a Dynamic Layer), `intensityPrompt`, `markupPrompt`, `markupHasContent`, `promptLayerName`. Renderer half: `runPromptEdit` (sends the visible image, or the marked-up image plus the clean one as a reference, through `app.ai.editImage`), `moreVariations`, `buildDynamicFrames` (in-between states at 25, 50 and 75%, falling back to a plain blend when the backend fails) and `dynamicCanvas`. A Prompt to Edit layer is a pixel layer whose `generative` is `{ mode: 'edit', prompt, sent, provider, source, input, references, markupInfo, variants, index, dynamic: { amount, frames, generated } }`. That object is replaced, never changed in place, so history snapshots (which share it) keep their own state. |
 | `neural.js` | Neural Filters engine: model registry (`NEURAL_MODELS`: Swin2SR ×2/×4, Swin2SR JPEG, Depth Anything v2), pure post-processing for every filter, filter stack runner. |
 
 ### `test/`
@@ -160,11 +162,11 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | Path | Role |
 | --- | --- |
 | `test/run-engine.mjs` | `npm test`. Runs every `test/engine/*.test.mjs` in its own Node process and fails if any file fails. Arguments filter by file name. |
-| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`, `aibackends` (capability checks and each backend's request shape, with a stub `fetch`), and `p12tools` (livewire, retarget, painttools and the P1.2 inpaint functions). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
+| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`, `promptedit` (Dynamic Layer blending and Markup prompts), `aibackends` (capability checks and each backend's request shape, with a stub `fetch`), and `p12tools` (livewire, retarget, painttools and the P1.2 inpaint functions). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
 | `test/e2e/run.cjs` | `npm run test:e2e`. Runs each flow in `FLOWS` through `smoke.cjs`, one fresh app per flow, and fails if any flow fails. Arguments filter by flow name. On Linux without a display it re-runs itself under `xvfb-run -a`. |
 | `test/e2e/smoke.cjs` | Playwright launcher for Electron. Starts the app from source with a temporary `--user-data-dir`, blocks model hosts unless `STRATA_E2E_NETWORK=1`, runs one flow file, and exits non-zero on a thrown error, a failed check, an uncaught page error, or a console error other than expected offline noise. |
 | `test/e2e/lib.cjs` | Shared settings (`OUT`, `NETWORK`, `FIXTURES`, the offline-noise pattern) and `checker(errs, tag)`, the assertion helper flows use. |
-| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `genbackends.cjs`, `retouchtools.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
+| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `genbackends.cjs`, `retouchtools.cjs`, `promptedit.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
 | `test/e2e/pk.cjs` | Start check for a packaged build. Run by hand: `node test/e2e/pk.cjs [path-to-exe]`. Not part of `test:e2e`. |
 | `test/fixtures/images/` | Public-domain and CC0 sample photos from scikit-image used by the Neural Filters flow. Licences in its README. |
 | `.github/workflows/ci.yml` | Runs `npm test` and `npm run test:e2e` on Ubuntu (under xvfb) and Windows for every pull request into `main` and every push to `main`. Uploads screenshots when a run fails. |

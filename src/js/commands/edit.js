@@ -1,4 +1,4 @@
-// Edit menu commands: clipboard, fill and stroke, Content-Aware and Generative Fill, transforms.
+// Edit menu commands: clipboard, fill and stroke, Content-Aware and Generative Fill, Prompt to Edit, transforms.
 import { D, hasDoc, hasLayer, hasSel, addDoc, activePixelTarget, handleGenErr } from './shared.js';
 import { SHORTCUT_HELP } from './menus.js';
 import { app, cmd, defineCommands } from '../state.js';
@@ -16,6 +16,7 @@ import { shortcutsDialog } from '../ui/dialogs/shortcuts.js';
 import { retouch } from '../engine/client.js';
 import { contentAwareFillWorkspace, autoSamplingMask, CAF_DEFAULTS } from '../ui/contentaware.js';
 import { contentAwareScaleDialog } from '../ui/dialogs/contentawarescale.js';
+import { promptToEdit, convertToDynamic, setDynamicAmount, pickEditVariant, moreEditVariations, isEditLayer } from '../ui/promptedit.js';
 
 defineCommands({
   // Edit
@@ -55,6 +56,12 @@ defineCommands({
     if (prompt == null) return;
     await generativeFillCmd(prompt);
   } },
+  // Prompt to Edit (P4.6): the bodies live in ui/promptedit.js.
+  promptToEdit: { enabled: hasDoc, run: (prompt, opts) => promptToEdit(prompt, opts) },
+  dynamicLayer: { enabled: () => isEditLayer(D()?.active), run: (id) => convertToDynamic(id ?? D().active.id) },
+  dynamicLayerAmount: { run: (id, v, final) => setDynamicAmount(id, v, final) },
+  promptEditVariant: { run: (id, k) => pickEditVariant(id, k) },
+  promptEditMore: { run: (id, prompt) => moreEditVariations(id, prompt) },
   freeTransform: { enabled: hasLayer, run: () => { if (app.tools.type.editing) app.tools.type.commitEdit(); startTransform(D()); } },
   transformOp: { enabled: hasLayer, run: (op) => instantTransform(D(), op) },
   transformSelection: { enabled: hasSel, run: () => startTransform(D(), { selectionOnly: true }) },
