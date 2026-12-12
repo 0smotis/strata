@@ -6,6 +6,8 @@ All notable changes to Strata. Each release lists what a user would notice; work
 
 - Development: `npm test` runs the engine tests and `npm run test:e2e` runs the Electron flows; both run on Ubuntu and Windows for every pull request (roadmap F0.2). No change to the app itself.
 - New tools (roadmap P1.2): Magnetic Lasso, Patch, Content-Aware Move, Background Eraser, Color Replacement, Pattern Stamp and Art History Brush, each in its Photoshop toolbar group with its options bar. Edit › Content-Aware Fill… now opens a workspace with a sampling area you can paint, a live preview, colour, rotation, scale and mirror adaptation, and output to the current, a new or a duplicate layer. New Edit › Content-Aware Scale (Alt+Shift+Ctrl+C).
+- Generative AI preferences now have an Image backend and a Text backend. New backends: Google Gemini (image editing and text), Anthropic Claude (text) and a local LLM server such as Ollama or LM Studio (text). Preferences shows what each backend can do, and a feature the chosen backend cannot do now says which backends can (roadmap P4.5).
+- The default OpenAI image model is now `gpt-image-2`, because OpenAI shut down `gpt-image-1` in October 2026.
 - Development: the command, panel and dialog code is split into one file per menu area, panel and dialog (roadmap F0.3). No change to the app itself.
 
 ## 0.3.0 (2026-10-31)

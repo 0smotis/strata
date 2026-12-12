@@ -1,6 +1,6 @@
 # Strata: architecture and module map
 
-_Last updated 2026-12-12, against `main` at v0.3.0 plus F0.2 (test and CI harness), F0.3 (big files split) and P1.2 (selection and retouch tools)._
+_Last updated 2026-12-12, against `main` at v0.3.0 plus F0.2 (test and CI harness), F0.3 (big files split), P4.5 (generative backend capabilities) and P1.2 (selection and retouch tools)._
 
 ## Shape of the app
 
@@ -11,7 +11,7 @@ Electron main process            Renderer (one window, ES modules, no bundler)
 │  window, app://      │◄───────►│ state.js (app singleton + command registry)   │
 │  files, settings,    │ preload │ commands/ ── doc/ ── tools/ ── ui/ ── view/    │
 │  logging, safe mode, │  .js    │        │                                       │
-│  ai:generate proxy   │         │        ▼                                       │
+│  aibackends.js       │         │        ▼                                       │
 │ updater.js           │         │ engine/ (pure math)  ◄── Web Workers           │
 └──────────────────────┘         │ ai/ (Transformers.js, ONNX Runtime Web)       │
                                  └───────────────────────────────────────────────┘
@@ -44,8 +44,9 @@ Electron main process            Renderer (one window, ES modules, no bundler)
 
 | File | Role |
 | --- | --- |
-| `main.js` | Electron main process. Single-instance lock, window creation (shown immediately), `app://` protocol serving `src/`, file dialogs and file read/write, font listing, recent files, settings with encrypted secrets, log file, Safe Mode flag and GPU-crash relaunch, `ai:generate` proxy for hosted generative backends. |
-| `preload.js` | Defines `window.host`, the only bridge from renderer to main. |
+| `main.js` | Electron main process. Single-instance lock, window creation (shown immediately), `app://` protocol serving `src/`, file dialogs and file read/write, font listing, recent files, settings with encrypted secrets, log file, Safe Mode flag and GPU-crash relaunch, and the `ai:backends`, `ai:check` and `ai:generate` handlers that hand generative requests to `aibackends.js`. |
+| `aibackends.js` | Generative backends, run in the main process to avoid CORS and keep keys out of the renderer. `BACKENDS` declares each backend's label, kinds (`image`, `text`) and capabilities (`fill`, `edit`, `img2img`, `upscale` with its scales, `references` with a maximum, `text`). `checkRequest(op, provider, refCount)` refuses what a backend cannot do with a message naming the backends that can; `runRequest(req, settings)` sends the request. Backends: local Stable Diffusion (AUTOMATIC1111/Forge API), Stability AI, OpenAI, Google Gemini, Anthropic Claude, and a local OpenAI-compatible LLM server (Ollama, LM Studio). No Electron imports, so it is tested in Node with a stub `fetch`. |
+| `preload.js` | Defines `window.host`, the only bridge from renderer to main. Generative calls: `host.generate(req)`, `host.aiBackends()`, `host.aiCheck(op, provider, refCount)`. |
 | `updater.js` | Auto-update from private GitHub Releases. Token stored with `safeStorage`, passed to `electron-updater` in memory. Checks 15 s after launch and every 6 hours. Disabled in dev and portable copies. |
 | `package.json` | Scripts and the `electron-builder` config (NSIS, file associations, GitHub publish). |
 | `scripts/vendor.cjs` | Copies `ag-psd`, Transformers.js, ONNX Runtime Web and `gifenc` into `src/vendor/`. |
@@ -147,7 +148,11 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 
 | File | Role |
 | --- | --- |
-| `ai.js` | Model loading and inference for Select Subject and Remove Background (`briaai/RMBG-1.4`), Select Sky (SegFormer ADE), Remove (LaMa ONNX), and `generativeFill` which routes to on-device fill or the main-process backend proxy. |
+| `ai.js` | Gathers the AI features below on `app.ai` for tools and commands. Import this one file to load them. |
+| `runtime.js` | Shared on-device helpers: Transformers.js and ONNX Runtime Web loading, WebGPU or WASM choice, download progress, the model cache (`fetchCached`), friendly download errors. |
+| `select.js` | Select Subject and Remove Background (`briaai/RMBG-1.4` or MODNet), Select Sky (SegFormer ADE). |
+| `remove.js` | Remove tool and empty-prompt Generative Fill: LaMa ONNX with Content-Aware Fill as fallback. |
+| `generate.js` | Everything that calls a generative backend: `generativeFill` (Generative Fill and Expand), and the shared calls later features use: `editImage` (edit by instruction, with reference images), `imageToImage` (with a strength), `upscaleImage`, `textRequest` (LLM, optionally with images). Also `backendInfo`, `backendsThatCan` and `checkCapability`. A call the chosen backend cannot do throws an error with `needsProvider` set before any image is sent; `handleGenErr` in `commands/shared.js` turns that into a dialog with Open Preferences. |
 | `neural.js` | Neural Filters engine: model registry (`NEURAL_MODELS`: Swin2SR ×2/×4, Swin2SR JPEG, Depth Anything v2), pure post-processing for every filter, filter stack runner. |
 
 ### `test/`
@@ -155,11 +160,11 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | Path | Role |
 | --- | --- |
 | `test/run-engine.mjs` | `npm test`. Runs every `test/engine/*.test.mjs` in its own Node process and fails if any file fails. Arguments filter by file name. |
-| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`, and `p12tools` (livewire, retarget, painttools and the P1.2 inpaint functions). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
+| `test/engine/*.test.mjs` | Node tests for `adjust`, `filters`, `inpaint`, `neural`, `raw`, `warp`, `aibackends` (capability checks and each backend's request shape, with a stub `fetch`), and `p12tools` (livewire, retarget, painttools and the P1.2 inpaint functions). Each file exits non-zero on a failed check. 1,535 checks, all passing at v0.3.0. |
 | `test/e2e/run.cjs` | `npm run test:e2e`. Runs each flow in `FLOWS` through `smoke.cjs`, one fresh app per flow, and fails if any flow fails. Arguments filter by flow name. On Linux without a display it re-runs itself under `xvfb-run -a`. |
 | `test/e2e/smoke.cjs` | Playwright launcher for Electron. Starts the app from source with a temporary `--user-data-dir`, blocks model hosts unless `STRATA_E2E_NETWORK=1`, runs one flow file, and exits non-zero on a thrown error, a failed check, an uncaught page error, or a console error other than expected offline noise. |
 | `test/e2e/lib.cjs` | Shared settings (`OUT`, `NETWORK`, `FIXTURES`, the offline-noise pattern) and `checker(errs, tag)`, the assertion helper flows use. |
-| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `retouchtools.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
+| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `genbackends.cjs`, `retouchtools.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
 | `test/e2e/pk.cjs` | Start check for a packaged build. Run by hand: `node test/e2e/pk.cjs [path-to-exe]`. Not part of `test:e2e`. |
 | `test/fixtures/images/` | Public-domain and CC0 sample photos from scikit-image used by the Neural Filters flow. Licences in its README. |
 | `.github/workflows/ci.yml` | Runs `npm test` and `npm run test:e2e` on Ubuntu (under xvfb) and Windows for every pull request into `main` and every push to `main`. Uploads screenshots when a run fails. |
@@ -183,6 +188,8 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 **A heavy computation.** Put the maths in `engine/` as a pure function, call it through a worker, and show progress with `withBusy`.
 
 **A test.** An engine change gets checks in the matching `test/engine/*.test.mjs` (or a new `<module>.test.mjs`, which `npm test` picks up by itself). A user-facing feature gets an Electron flow: a new `test/e2e/<name>.cjs` exporting `async (win, OUT, errs) => {}` that uses `checker(errs, '<name>')` from `lib.cjs`, added to `FLOWS` in `test/e2e/run.cjs`. Flows must pass offline: model downloads are blocked by default, so test AI features through their graceful failure or a stand-in model.
+
+**A generative feature.** Call `editImage`, `imageToImage`, `upscaleImage` or `textRequest` from `ai/generate.js` (or `app.ai`) and pass errors to `handleGenErr`. To show which backends a dialog's feature works with, use `backendsThatCan(op)`. A new operation or backend goes in `aibackends.js`: declare it in `BACKENDS[id].caps`, add its label to `OPS`, implement it in `IMPL[id]`, add any key to `SECRET_KEYS` and a field in Preferences, and add request-shape checks to `test/engine/aibackends.test.mjs`.
 
 **A dependency.** Add to `devDependencies`, copy its browser build in `scripts/vendor.cjs`, load it from `src/vendor/`. Only `electron-updater` is a runtime `dependency`.
 
