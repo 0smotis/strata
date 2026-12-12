@@ -344,7 +344,7 @@ export class Document extends Emitter {
         if (!adj) {
           const tg = ctx2d(target);
           const id = tg.getImageData(0, 0, W, H);
-          applyAdjustment(id.data, L.data.type, L.data.params);
+          applyAdjustment(id.data, L.data.type, L.data.params, W, H);
           adj = createCanvas(W, H); ctx2d(adj).putImageData(id, 0, 0);
           this._adjCache.set(key, adj);
         }

@@ -95,7 +95,8 @@ function contactSheet(name, items, cols = 6) {
 
 // ================================================================= ADJUSTMENTS
 console.log('== adjust.js');
-check(ADJUSTMENT_TYPES.length === 15, 'ADJUSTMENT_TYPES has 15 entries');
+check(ADJUSTMENT_TYPES.length === 19, 'ADJUSTMENT_TYPES has 19 entries');
+check(ADJUSTMENT_TYPES.filter((a) => !a.layerOnly).length === 15, 'Image > Adjustments lists 15 of them (the rest are layer-only)');
 {
   // curveLUT
   const id = curveLUT([[0, 0], [255, 255]]);

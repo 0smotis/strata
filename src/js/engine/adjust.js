@@ -1,6 +1,11 @@
 // Strata — colour adjustments (pure math, no DOM). Works in Node and Web Workers.
 // All functions operate on RGBA Uint8ClampedArray data (non-premultiplied) and
 // leave the alpha channel untouched.
+//
+// The Camera Raw based adjustment layers (Light, Color and Vibrance, Clarity and
+// Dehaze, Grain) need the image size: pass width and height to applyAdjustment.
+
+import { applyCameraRaw } from './raw.js';
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const clamp255 = (v) => (v < 0 ? 0 : v > 255 ? 255 : v);
@@ -18,12 +23,16 @@ export function hexToRgb(hex) {
 // Menu + defaults
 // ---------------------------------------------------------------------------
 
+// layerOnly: an adjustment layer type that Image › Adjustments does not list
+// (as in Photoshop, where these exist only as adjustment layers).
 export const ADJUSTMENT_TYPES = [
   { type: 'brightnessContrast', name: 'Brightness/Contrast' },
+  { type: 'light', name: 'Light', layerOnly: true },
   { type: 'levels', name: 'Levels' },
   { type: 'curves', name: 'Curves' },
   { type: 'exposure', name: 'Exposure' },
   { type: 'vibrance', name: 'Vibrance' },
+  { type: 'colorVibrance', name: 'Color and Vibrance', layerOnly: true },
   { type: 'hueSaturation', name: 'Hue/Saturation' },
   { type: 'colorBalance', name: 'Color Balance' },
   { type: 'blackWhite', name: 'Black & White' },
@@ -34,6 +43,16 @@ export const ADJUSTMENT_TYPES = [
   { type: 'threshold', name: 'Threshold' },
   { type: 'gradientMap', name: 'Gradient Map' },
   { type: 'selectiveColor', name: 'Selective Color' },
+  { type: 'clarityDehaze', name: 'Clarity and Dehaze', layerOnly: true },
+  { type: 'grain', name: 'Grain', layerOnly: true },
+];
+
+// Light versions, as in the Properties panel menu of Photoshop's Light layer.
+// The two legacy versions are Brightness/Contrast (modern and "Use Legacy").
+export const LIGHT_VERSIONS = [
+  ['latest', 'Latest'],
+  ['legacy2026', 'Legacy (pre-2026)'],
+  ['legacy2007', 'Legacy (pre-2007)'],
 ];
 
 const lvl = () => ({ inBlack: 0, inWhite: 255, gamma: 1, outBlack: 0, outWhite: 255 });
@@ -41,6 +60,20 @@ const cmyk = () => ({ c: 0, m: 0, y: 0, k: 0 });
 
 const DEFAULTS = {
   brightnessContrast: { brightness: 0, contrast: 0, legacy: false },
+  light: {
+    version: 'latest',
+    exposure: 0,
+    contrast: 0,
+    highlights: 0,
+    shadows: 0,
+    whites: 0,
+    blacks: 0,
+    brightness: 0,
+    legacyContrast: 0,
+  },
+  colorVibrance: { temperature: 0, tint: 0, vibrance: 0, saturation: 0 },
+  clarityDehaze: { clarity: 0, dehaze: 0 },
+  grain: { amount: 0, size: 25, roughness: 50 },
   levels: { channels: { rgb: lvl(), r: lvl(), g: lvl(), b: lvl() } },
   curves: {
     channels: {
@@ -601,11 +634,84 @@ function selectiveColorAdj(data, p) {
 // Public dispatcher
 // ---------------------------------------------------------------------------
 
-export function applyAdjustment(data, type, params) {
+// Camera Raw settings (partial, merged over neutral defaults by raw.js) for the
+// adjustment layers that reuse the Camera Raw maths. Returns null for other types
+// and for Light in a legacy version.
+export function rawSettingsFor(type, params) {
+  const def = DEFAULTS[type];
+  if (!def) return null;
+  const p = merge(def, params || {});
+  switch (type) {
+    case 'light':
+      if (p.version !== 'latest') return null;
+      return {
+        exposure: num(p.exposure, 0),
+        contrast: num(p.contrast, 0),
+        highlights: num(p.highlights, 0),
+        shadows: num(p.shadows, 0),
+        whites: num(p.whites, 0),
+        blacks: num(p.blacks, 0),
+      };
+    case 'colorVibrance':
+      return {
+        temperature: num(p.temperature, 0),
+        tint: num(p.tint, 0),
+        vibrance: num(p.vibrance, 0),
+        saturation: num(p.saturation, 0),
+      };
+    case 'clarityDehaze':
+      return { clarity: num(p.clarity, 0), dehaze: num(p.dehaze, 0) };
+    case 'grain':
+      return {
+        effects: {
+          grainAmount: num(p.amount, 0),
+          grainSize: num(p.size, 25),
+          grainRoughness: num(p.roughness, 50),
+        },
+      };
+  }
+  return null;
+}
+
+// Runs the Camera Raw pipeline in place on data. Without a size the data is
+// treated as one row, which keeps global changes right but not local ones.
+function rawAdj(data, type, p, width, height) {
+  const s = rawSettingsFor(type, p);
+  if (!s) return;
+  const n = data.length >> 2;
+  let w = Math.round(num(width, 0));
+  let h = Math.round(num(height, 0));
+  if (w <= 0 || h <= 0 || w * h !== n) {
+    w = n;
+    h = 1;
+  }
+  if (n === 0) return;
+  const out = applyCameraRaw({ data, width: w, height: h }, s);
+  data.set(out.data);
+}
+
+function lightAdj(data, p, width, height) {
+  if (p.version === 'latest') {
+    rawAdj(data, 'light', p, width, height);
+    return;
+  }
+  const bc = { brightness: p.brightness, contrast: p.legacyContrast, legacy: p.version === 'legacy2007' };
+  if (!bc.brightness && !bc.contrast) return;
+  const l = brightnessContrastLUT(bc);
+  applyLUTs(data, l, l, l);
+}
+
+export function applyAdjustment(data, type, params, width, height) {
   const def = DEFAULTS[type];
   if (!def) throw new Error('Unknown adjustment type: ' + type);
   const p = merge(def, params || {});
   switch (type) {
+    case 'light': lightAdj(data, p, width, height); break;
+    case 'colorVibrance':
+    case 'clarityDehaze':
+    case 'grain':
+      rawAdj(data, type, p, width, height);
+      break;
     case 'brightnessContrast': {
       if (p.brightness === 0 && p.contrast === 0) return data;
       const l = brightnessContrastLUT(p);

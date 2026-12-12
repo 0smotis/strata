@@ -199,7 +199,7 @@ export async function runAdjustment(type, params) {
   const t = await activePixelTarget(adjName(type)); if (!t) return;
   const surf = new Surface(doc, t);
   const src = imgOf(surf.orig);
-  const apply = (p) => { const d = new Uint8ClampedArray(src.data); applyAdjustment(d, type, p); blendWithSelection(doc, surf, canvasOfImg({ data: d, width: src.width, height: src.height })); };
+  const apply = (p) => { const d = new Uint8ClampedArray(src.data); applyAdjustment(d, type, p, src.width, src.height); blendWithSelection(doc, surf, canvasOfImg({ data: d, width: src.width, height: src.height })); };
   const noDialog = type === 'invert' || !!params;
   const p = params || (noDialog ? {} : await adjustmentDialog(type, apply));
   if (!p) { surf.cancel(); return; }
@@ -247,7 +247,7 @@ smartFilterHooks.run = (canvas, f, doc) => {
     const img = imgOf(canvas);
     let out;
     if (f.type === 'filter') { const F = FILTERS[f.key]; if (!F) return null; out = F.run(img, f.params, { fg: app.fg, bg: app.bg, seed: 7 }); }
-    else if (f.type === 'adjustment') { const d = new Uint8ClampedArray(img.data); applyAdjustment(d, f.adjType, f.params); out = { data: d, width: img.width, height: img.height }; }
+    else if (f.type === 'adjustment') { const d = new Uint8ClampedArray(img.data); applyAdjustment(d, f.adjType, f.params, img.width, img.height); out = { data: d, width: img.width, height: img.height }; }
     else if (f.type === 'cameraRaw' && app.cameraRaw?.apply) out = app.cameraRaw.apply(img, f.params);
     else return null;
     return canvasOfImg(out);

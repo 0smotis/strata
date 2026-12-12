@@ -21,7 +21,7 @@ const filterMenu = () => {
   ];
 };
 const adjustSub = () => [
-  ...ADJUSTMENT_TYPES.map(a => ({ label: a.name.replace(/…?$/, a.type === 'invert' ? '' : '…'), cmd: 'adjustment', args: [a.type], key: { levels: 'Ctrl+L', curves: 'Ctrl+M', hueSaturation: 'Ctrl+U', colorBalance: 'Ctrl+B', blackWhite: 'Alt+Shift+Ctrl+B', invert: 'Ctrl+I' }[a.type] })),
+  ...ADJUSTMENT_TYPES.filter(a => !a.layerOnly).map(a => ({ label: a.name.replace(/…?$/, a.type === 'invert' ? '' : '…'), cmd: 'adjustment', args: [a.type], key: { levels: 'Ctrl+L', curves: 'Ctrl+M', hueSaturation: 'Ctrl+U', colorBalance: 'Ctrl+B', blackWhite: 'Alt+Shift+Ctrl+B', invert: 'Ctrl+I' }[a.type] })),
   '-', { label: 'Shadows/Highlights…', cmd: 'filter', args: ['shadowsHighlights'] }, { label: 'Desaturate', cmd: 'desaturate', key: 'Shift+Ctrl+U' }, { label: 'Equalize', cmd: 'equalize' },
 ];
 export const MENUS = [

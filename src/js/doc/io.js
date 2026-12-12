@@ -3,6 +3,7 @@ import { Document, Layer, refreshVector, DEFAULT_EFFECTS } from './document.js';
 import { createCanvas, ctx2d, bytesToImage, canvasToBytes, hexToRgb, rgbToHex } from '../util.js';
 import { fromPsdBlend, toPsdBlend } from './blend.js';
 import { defaultParams } from '../engine/adjust.js';
+import { isStrataAdjustment, strataAdjWriter, strataAdjReader } from './adjpsd.js';
 import { toPsdPaths, fromPsdPaths, transformPaths, clonePaths, shapeToSubpaths as shapeSub } from './paths.js';
 
 const psd = () => window.agPsd;
@@ -109,7 +110,7 @@ function readLayer(pl, doc, warnings) {
     L = new Layer('group', { ...common, children: pl.children.map(c => readLayer(c, doc, warnings)).filter(Boolean), collapsed: !pl.opened });
     if (!pl.blendMode || pl.blendMode === 'pass through') L.blend = 'passThrough';
   } else if (pl.adjustment) {
-    const a = readAdjustment(pl.adjustment);
+    const a = (doc._strataAdj && doc._strataAdj(pl)) || readAdjustment(pl.adjustment);
     if (!a) {
       if (pl.adjustment.type === 'solid color' || pl.adjustment.type === 'solidColor') L = new Layer('fill', { ...common, data: { fillType: 'solid', color: col(pl.adjustment.color) } });
       else { warnings.add(`Unsupported adjustment "${pl.adjustment.type}" was skipped.`); return null; }
@@ -154,7 +155,8 @@ export async function openPsd(bytes, name, path) {
   if (file.colorMode != null && file.colorMode !== 3 && file.colorMode !== 1) warnings.add('This document is not RGB; it was converted to RGB.');
   if (file.bitsPerChannel && file.bitsPerChannel > 8) warnings.add(`${file.bitsPerChannel}-bit document was converted to 8 bits/channel.`);
   if (file.children && file.children.length) {
-    doc.layers = file.children.map(c => readLayer(c, doc, warnings)).filter(Boolean);
+    doc._strataAdj = strataAdjReader(file.imageResources?.xmpMetadata);
+    try { doc.layers = file.children.map(c => readLayer(c, doc, warnings)).filter(Boolean); } finally { delete doc._strataAdj; }
   } else if (file.canvas) {
     const L = doc.newPixelLayer('Background'); ctx2d(L.canvas).drawImage(file.canvas, 0, 0); L.locks.background = true; L.locks.position = true; doc.layers = [L];
   }
@@ -215,6 +217,10 @@ function writeLayer(L, doc, ctx = {}) {
     out.children = L.children.map(c => writeLayer(c, doc, ctx)).filter(Boolean);
     out.opened = !L.collapsed;
     if (L.blend === 'passThrough') out.blendMode = 'pass through';
+  } else if (L.kind === 'adjustment' && isStrataAdjustment(L.data.type) && ctx.strataAdj) {
+    const w = ctx.strataAdj.add(L.name, L.data);
+    out.id = w.id;
+    out.adjustment = w.adjustment;
   } else if (L.kind === 'adjustment') {
     const a = writeAdjustment(L.data);
     if (!a) return null; // unsupported in PSD writer; skip (warned in caller)
@@ -265,7 +271,7 @@ function writeLayer(L, doc, ctx = {}) {
 export function savePsdBytes(doc) {
   const P = psd();
   doc._noProof = true; let composite; try { composite = createCanvas(doc.width, doc.height); ctx2d(composite).drawImage(doc.render(true), 0, 0); } finally { doc._noProof = false; doc.invalidate(); }
-  const wctx = { linked: [] };
+  const wctx = { linked: [], strataAdj: strataAdjWriter() };
   const file = {
     width: doc.width, height: doc.height,
     canvas: composite,
@@ -273,6 +279,8 @@ export function savePsdBytes(doc) {
     imageResources: { resolutionInfo: { horizontalResolution: doc.resolution, horizontalResolutionUnit: 'PPI', widthUnit: 'Inches', verticalResolution: doc.resolution, verticalResolutionUnit: 'PPI', heightUnit: 'Inches' } },
   };
   if (wctx.linked.length) file.linkedFiles = wctx.linked;
+  const strataXmp = wctx.strataAdj.xmp();
+  if (strataXmp) file.imageResources.xmpMetadata = strataXmp;
   let buf;
   try { buf = P.writePsd(file, { invalidateTextLayers: true, generateThumbnail: true, trimImageData: true }); }
   catch (e) { console.warn('PSD write with smart objects failed, retrying flattened smart objects', e); delete file.linkedFiles; const strip = (ls) => ls.forEach(l => { delete l.placedLayer; if (l.children) strip(l.children); }); strip(file.children); buf = P.writePsd(file, { invalidateTextLayers: true, generateThumbnail: true, trimImageData: true }); }
