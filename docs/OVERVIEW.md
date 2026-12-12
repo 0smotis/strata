@@ -63,7 +63,7 @@ Found while mapping the code for this document:
 7. **Filters.** No Filter Gallery, Blur Gallery, Lens Blur, Lens Correction, Adaptive Wide Angle or Vanishing Point.
 8. **Type.** Single horizontal type tool only. No paragraph panel, text on a path or warp text.
 9. **Test harness.** Fixed by F0.2: `npm test`, `npm run test:e2e` and a CI workflow on pull requests (Ubuntu and Windows).
-10. **Code layout.** `commands.js` (86 KB), `ui/panels.js` (61 KB) and `ui/dialogs.js` (37 KB) hold many unrelated features each, which makes parallel threads collide.
+10. **Code layout.** Fixed by F0.3: `commands.js`, `ui/panels.js` and `ui/dialogs.js` were split into `commands/`, `ui/panels/` and `ui/dialogs/`, one file per area, panel or dialog, so parallel threads no longer collide on them.
 
 The full gap list, turned into work items, is in [ROADMAP.md](ROADMAP.md).
 

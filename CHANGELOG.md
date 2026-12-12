@@ -5,6 +5,7 @@ All notable changes to Strata. Each release lists what a user would notice; work
 ## Unreleased
 
 - Development: `npm test` runs the engine tests and `npm run test:e2e` runs the Electron flows; both run on Ubuntu and Windows for every pull request (roadmap F0.2). No change to the app itself.
+- Development: the command, panel and dialog code is split into one file per menu area, panel and dialog (roadmap F0.3). No change to the app itself.
 
 ## 0.3.0 (2026-10-31)
 
