@@ -12,6 +12,13 @@ export const vp = {
   checker: null, chanCache: null,
 };
 
+// Quick Compare (ui/quickcompare.js) plugs in here. When `compare.hook` is set and
+// `hook.active(doc)` is true, the viewport draws `hook.original(doc)` over the region
+// `hook.clip(doc)` returns (CSS px, viewport space), lets `hook.overlay` draw the divider
+// and labels, and sends left-button input to `hook.tool` instead of the active tool.
+export const compare = { hook: null };
+function compareOn(d) { const h = compare.hook; return !!(h && d && h.active(d)); }
+
 export function initViewport() {
   vp.el = $('#viewport'); vp.view = $('#view'); vp.overlay = $('#overlay');
   const ro = new ResizeObserver(() => resize()); ro.observe(vp.el);
@@ -110,6 +117,7 @@ export function drawAll() {
     g.imageSmoothingQuality = z < 0.5 ? 'high' : 'medium';
     const src = d.channelView && d.channelView !== 'rgb' ? channelCanvas(d, comp) : comp;
     g.drawImage(src, Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+    if (compareOn(d)) drawCompareOriginal(g, d, x, y);
     if (d.quickMask) {
       const qm = createCanvas(d.width, d.height), q = ctx2d(qm);
       q.fillStyle = 'rgba(255,0,0,0.5)'; q.fillRect(0, 0, d.width, d.height);
@@ -138,6 +146,27 @@ export function drawAll() {
   drawOverlay();
   drawRulers();
   updateStatus();
+}
+
+function drawCompareOriginal(g, d, x, y) {
+  const orig = compare.hook.original(d);
+  const clip = compare.hook.clip(d);
+  if (!orig || !clip || clip.w <= 0 || clip.h <= 0) return;
+  const z = d.view.zoom;
+  const dpr = vp.dpr;
+  const ow = Math.round(orig.width * z * dpr);
+  const oh = Math.round(orig.height * z * dpr);
+  g.save();
+  g.beginPath();
+  g.rect(Math.round(clip.x * dpr), Math.round(clip.y * dpr), Math.round(clip.w * dpr), Math.round(clip.h * dpr));
+  g.clip();
+  // Cover the current image inside the clip, then draw the original on its own checkerboard.
+  g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--pasteboard') || '#282828';
+  g.fillRect(Math.round(clip.x * dpr), Math.round(clip.y * dpr), Math.round(clip.w * dpr), Math.round(clip.h * dpr));
+  g.fillStyle = checkerPattern(g);
+  g.fillRect(Math.round(x), Math.round(y), ow, oh);
+  g.drawImage(orig, Math.round(x), Math.round(y), ow, oh);
+  g.restore();
 }
 
 export function drawOverlay() {
@@ -190,6 +219,12 @@ export function drawOverlay() {
     g.strokeStyle = '#fff'; g.lineDashOffset = -vp.antsOffset / z; g.stroke(vp.ants.path);
     g.strokeStyle = '#000'; g.lineDashOffset = (-vp.antsOffset + 4) / z; g.stroke(vp.ants.path);
     g.restore();
+  }
+  if (compareOn(d)) {
+    g.save();
+    try { compare.hook.overlay(g, d, { w: vp.w, h: vp.h, z, o }); } catch (e) { console.error(e); }
+    g.restore();
+    return;
   }
   // tool overlay
   const t = app.tools && app.tools[app.tool];
@@ -252,6 +287,7 @@ function evInfo(e) {
 let active = null; // {tool, temp}
 function currentTool() {
   if (vp.spaceDown) return app.tools[(app.keys && app.keys.ctrl) ? 'zoom' : 'hand'];
+  if (compareOn(app.doc)) return compare.hook.tool;
   return app.tools[app.tool];
 }
 function setCursor() {
@@ -259,7 +295,7 @@ function setCursor() {
   let c = 'default';
   if (t) c = typeof t.cursor === 'function' ? t.cursor(vp.hoverPt) : (t.cursor || 'default');
   if (t && t.brushCursor) c = 'none';
-  if (app.transform) c = app.transform.cursor ? app.transform.cursor(vp.hoverPt) : 'default';
+  if (app.transform && !compareOn(app.doc)) c = app.transform.cursor ? app.transform.cursor(vp.hoverPt) : 'default';
   vp.el.style.cursor = c;
 }
 export const refreshCursor = setCursor;
@@ -273,10 +309,11 @@ function setupInput() {
     const info = evInfo(e);
     if (e.button === 1) { active = { tool: app.tools.hand, temp: true }; }
     else if (e.button === 2) return;
+    else if (compareOn(app.doc)) { active = { tool: currentTool(), temp: true }; }
     else if (app.transform) { active = { tool: app.transform, temp: true }; }
     else active = { tool: currentTool() };
     // guide drag from existing guide with move tool or ctrl
-    if (!app.transform && app.showGuides && (app.tool === 'move' || info.ctrl) && e.button === 0) {
+    if (!compareOn(app.doc) && !app.transform && app.showGuides && (app.tool === 'move' || info.ctrl) && e.button === 0) {
       const gd = hitGuide(info);
       if (gd) { active = { tool: guideDragger(gd), temp: true }; }
     }
@@ -294,7 +331,7 @@ function setupInput() {
       for (const ce of (evs.length ? evs : [e])) { try { active.tool.move && active.tool.move(evInfo(ce)); } catch (err) { console.error(err); } }
       requestDraw();
     } else {
-      const t = app.transform || currentTool();
+      const t = (!compareOn(app.doc) && app.transform) || currentTool();
       if (t && t.hover) t.hover(info);
       setCursor();
       drawOverlay();
@@ -313,8 +350,8 @@ function setupInput() {
   el.addEventListener('pointercancel', up);
   el.addEventListener('pointerleave', () => { vp.pointerIn = false; drawOverlay(); });
   el.addEventListener('pointerenter', () => { vp.pointerIn = true; setCursor(); });
-  el.addEventListener('dblclick', (e) => { const t = currentTool(); if (t && t.dblclick) t.dblclick(evInfo(e)); else if (app.transform && app.transform.dblclick) app.transform.dblclick(evInfo(e)); });
-  el.addEventListener('contextmenu', (e) => { e.preventDefault(); const t = currentTool(); if (t && t.contextMenu) t.contextMenu(evInfo(e), e); else app.emit('canvas-context', e); });
+  el.addEventListener('dblclick', (e) => { if (compareOn(app.doc)) return; const t = currentTool(); if (t && t.dblclick) t.dblclick(evInfo(e)); else if (app.transform && app.transform.dblclick) app.transform.dblclick(evInfo(e)); });
+  el.addEventListener('contextmenu', (e) => { e.preventDefault(); if (compareOn(app.doc)) return; const t = currentTool(); if (t && t.contextMenu) t.contextMenu(evInfo(e), e); else app.emit('canvas-context', e); });
   el.addEventListener('wheel', (e) => {
     if (!app.doc) return;
     e.preventDefault();

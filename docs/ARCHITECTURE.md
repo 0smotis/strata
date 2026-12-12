@@ -36,7 +36,7 @@ Electron main process            Renderer (one window, ES modules, no bundler)
 | History | `doc/document.js` | Snapshot based. Layer bitmaps are shared between snapshots through a bitmap cache and garbage collected. |
 | Tools | `tools/base.js` | `registerTool({ id, label, icon, key, group, defaults, down, move, up, ... })`. Paint tools get a `Surface` from `resolveTarget` that handles masks, locks and selection clipping. |
 | UI widgets | `ui/common.js` | `modal`, `toast`, `withBusy`, `sliderRow`, `selectEl`, `checkEl`, `colorEl`, `numField`, `showMenu`, `confirmBox`, `promptBox`. |
-| Viewport | `view/viewport.js` | Zoom, pan, rulers, overlay canvas (marching ants, guides, tool overlays). |
+| Viewport | `view/viewport.js` | Zoom, pan, rulers, overlay canvas (marching ants, guides, tool overlays). `compare.hook` lets a view mode (Quick Compare) draw a second image over a clipped region, draw its own overlay and take left-button input instead of the active tool; Space and middle-button panning and wheel zoom keep working. |
 
 ## Module map
 
@@ -138,6 +138,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `warps.js` | Puppet Warp, Perspective Warp and Warp on-canvas workspaces. |
 | `neural.js` | Neural Filters workspace. |
 | `timeline.js` | Timeline strip. |
+| `quickcompare.js` | Quick Compare (View › Quick Compare): per-document view state, the floating bar, and the hook that `view/viewport.js` calls to draw the original. The original is rendered once from `history[0]` (the Open or New state, which `commit` always keeps) into a scratch `Document` and cached per snapshot. Never commits. |
 
 ### `src/js/ai/`
 
@@ -155,7 +156,7 @@ Each file registers the commands for one area with `defineCommands`. `index.js` 
 | `test/e2e/run.cjs` | `npm run test:e2e`. Runs each flow in `FLOWS` through `smoke.cjs`, one fresh app per flow, and fails if any flow fails. Arguments filter by flow name. On Linux without a display it re-runs itself under `xvfb-run -a`. |
 | `test/e2e/smoke.cjs` | Playwright launcher for Electron. Starts the app from source with a temporary `--user-data-dir`, blocks model hosts unless `STRATA_E2E_NETWORK=1`, runs one flow file, and exits non-zero on a thrown error, a failed check, an uncaught page error, or a console error other than expected offline noise. |
 | `test/e2e/lib.cjs` | Shared settings (`OUT`, `NETWORK`, `FIXTURES`, the offline-noise pattern) and `checker(errs, tag)`, the assertion helper flows use. |
-| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
+| `test/e2e/flow1.cjs` … `flow10.cjs`, `cameraraw.cjs`, `neural.cjs`, `warps.cjs`, `quickcompare.cjs` | Feature flows driven with real mouse and keyboard events and `win.evaluate`, each with checks. |
 | `test/e2e/pk.cjs` | Start check for a packaged build. Run by hand: `node test/e2e/pk.cjs [path-to-exe]`. Not part of `test:e2e`. |
 | `test/fixtures/images/` | Public-domain and CC0 sample photos from scikit-image used by the Neural Filters flow. Licences in its README. |
 | `.github/workflows/ci.yml` | Runs `npm test` and `npm run test:e2e` on Ubuntu (under xvfb) and Windows for every pull request into `main` and every push to `main`. Uploads screenshots when a run fails. |
