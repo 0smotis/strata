@@ -1,7 +1,7 @@
 // Layer menu commands: create, duplicate, masks, clipping, groups, arrange, align, merge.
 import { D, hasDoc, hasLayer, hasSel, cloneLayer, moveRaw, boundsOf, mergeInto, maskForSelection, numPrompt, handleGenErr } from './shared.js';
 import { app, cmd, defineCommands } from '../state.js';
-import { createCanvas, ctx2d, cloneCanvas, alphaBounds, clamp } from '../util.js';
+import { createCanvas, ctx2d, cloneCanvas, alphaBounds, clamp, hexToRgb } from '../util.js';
 import { toast, confirmBox, promptBox, withBusy } from '../ui/common.js';
 import { Layer } from '../doc/document.js';
 import { featherCanvas, combineSel } from '../doc/selection.js';
@@ -10,6 +10,7 @@ import { colorPickerDialog } from '../ui/dialogs/colorpicker.js';
 import { layerStyleDialog } from '../ui/dialogs/layerstyle.js';
 import { defaultParams } from '../engine/adjust.js';
 import { adjName } from '../ui/adjui.js';
+import { analyzeImage, pixelLayerName, suggestLayerName, isDefaultLayerName, uniqueNames } from '../engine/layerinfo.js';
 
 defineCommands({
   // Layer
@@ -141,4 +142,137 @@ async function layerVia(cut) {
   if (cut) { const lg = ctx2d(L.canvas); if (L.locks.background) { const f = createCanvas(d.width, d.height), fg = ctx2d(f); fg.fillStyle = app.bg; fg.fillRect(0, 0, d.width, d.height); fg.globalCompositeOperation = 'destination-in'; fg.drawImage(d.selection, 0, 0); lg.drawImage(f, -L.x, -L.y); } else { lg.globalCompositeOperation = 'destination-out'; lg.drawImage(d.selection, -L.x, -L.y); lg.globalCompositeOperation = 'source-over'; } L.touch(true); }
   const n = new Layer('pixel', { name: d.nextName('Layer'), canvas: c });
   d.addLayer(n); d.commit(cut ? 'Layer Via Cut' : 'Layer Via Copy', 'layers');
+}
+
+// ================= Layer Cleanup (P1.18) =================
+// Deletes empty layers and renames layers by their content. No model: names come from the
+// layer kind, its text or shape data, and a quick look at its pixels (engine/layerinfo.js).
+defineCommands({
+  layerCleanup: { enabled: hasDoc, run: async () => {
+    const d = D();
+    const { layerCleanupDialog } = await import('../ui/dialogs/layercleanup.js');
+    const opts = await layerCleanupDialog({ selectedCount: d.selectedIds.size });
+    if (!opts) return null;
+    return cmd('layerCleanupRun', opts);
+  } },
+  // opts: { scope: 'document' | 'selected', deleteEmpty, rename, defaultOnly }. Returns { deleted, renamed }.
+  layerCleanupRun: { enabled: hasDoc, run: (opts = {}) => {
+    const d = D();
+    const res = cleanupLayers(d, { scope: 'document', deleteEmpty: true, rename: true, defaultOnly: true, ...opts });
+    if (!res.deleted.length && !res.renamed.length) {
+      toast('No empty layers or layers to rename were found.');
+      return res;
+    }
+    app.maskEdit = false;
+    d.commit('Layer Cleanup', 'layers');
+    const parts = [];
+    if (res.deleted.length) parts.push(`Deleted ${res.deleted.length} empty layer${res.deleted.length === 1 ? '' : 's'}`);
+    if (res.renamed.length) parts.push(`renamed ${res.renamed.length} layer${res.renamed.length === 1 ? '' : 's'}`);
+    const msg = parts.join(', ');
+    toast(msg.charAt(0).toUpperCase() + msg.slice(1) + '.', 'ok');
+    return res;
+  } },
+});
+
+// Layers the cleanup may touch, children before their group so a group emptied by the
+// cleanup is itself removed and a group is named after its renamed children.
+function cleanupTargets(d, scope) {
+  const out = [];
+  const visit = (L, inScope) => {
+    const mine = inScope || scope !== 'selected' || d.selectedIds.has(L.id);
+    if (L.children) for (const c of L.children) visit(c, mine);
+    if (mine) out.push(L);
+  };
+  for (const L of d.layers) visit(L, false);
+  return out;
+}
+
+function isEmptyLayer(L) {
+  if (L.locks.background || L.locks.all || L.artboard) return false;
+  if (L.kind === 'pixel') return !L.canvas || !L.canvas.width || !L.canvas.height || !alphaBounds(L.canvas);
+  if (L.kind === 'text') return !String(L.data?.text || '').trim();
+  if (L.kind === 'group') return L.children.length === 0;
+  return false;
+}
+
+// Small copy of a canvas for analysis (at most 128 px on the long side).
+function analyzeCanvas(d, c) {
+  if (!c || !c.width || !c.height) return null;
+  const s = Math.min(1, 128 / Math.max(c.width, c.height));
+  const w = Math.max(1, Math.round(c.width * s));
+  const h = Math.max(1, Math.round(c.height * s));
+  const t = createCanvas(w, h);
+  const g = ctx2d(t);
+  g.imageSmoothingQuality = 'medium';
+  g.drawImage(c, 0, 0, w, h);
+  const id = g.getImageData(0, 0, w, h);
+  return analyzeImage({ data: id.data, width: w, height: h }, { docWidth: d.width, docHeight: d.height, scale: c.width / w });
+}
+
+function rgbOf(hex) {
+  if (typeof hex !== 'string') return null;
+  const c = hexToRgb(hex);
+  return [c.r, c.g, c.b];
+}
+
+export function layerNameFor(d, L, newNames = new Map()) {
+  const info = { kind: L.kind };
+  if (L.kind === 'text') info.text = L.data?.text;
+  else if (L.kind === 'shape') {
+    info.shape = L.data?.shape;
+    info.sides = L.data?.sides;
+    info.color = rgbOf(L.data?.fill) || rgbOf(L.data?.stroke);
+  } else if (L.kind === 'fill') {
+    info.fillType = L.data?.fillType;
+    info.color = rgbOf(L.data?.color);
+  } else if (L.kind === 'adjustment') info.adjustmentName = adjName(L.data?.type);
+  else if (L.kind === 'smart') {
+    const n = L.smart?.name;
+    if (n && !isDefaultLayerName(n)) info.smartName = n;
+    else return pixelLayerName(analyzeCanvas(d, L.smart?.cache));
+  } else if (L.kind === 'group') info.childNames = L.children.map(c => newNames.get(c.id) || c.name);
+  else if (L.kind === 'pixel') info.image = analyzeCanvas(d, L.canvas);
+  return suggestLayerName(info);
+}
+
+export function cleanupLayers(d, { scope = 'document', deleteEmpty = true, rename = true, defaultOnly = true } = {}) {
+  const deleted = [];
+  const renamed = [];
+  const targets = cleanupTargets(d, scope);
+  if (deleteEmpty) {
+    for (const L of targets) {
+      if (!isEmptyLayer(L)) continue;
+      const leaves = d.all().filter(l => !l.children).length;
+      if (!L.children && leaves <= 1) continue; // a document keeps at least one layer
+      deleted.push({ id: L.id, name: L.name });
+      d.removeLayer(L.id);
+    }
+  }
+  if (rename) {
+    const gone = new Set(deleted.map(x => x.id));
+    const live = targets.filter(L => !gone.has(L.id) && !L.locks.background && !L.artboard);
+    const pick = live.filter(L => !defaultOnly || isDefaultLayerName(L.name));
+    const newNames = new Map();
+    const proposals = [];
+    for (const L of pick) {
+      const n = layerNameFor(d, L, newNames);
+      if (n && n !== 'Empty') newNames.set(L.id, n);
+      proposals.push(n && n !== 'Empty' ? n : null);
+    }
+    const pickIds = new Set(pick.map(L => L.id));
+    const kept = d.all().filter(L => !pickIds.has(L.id) || !newNames.has(L.id)).map(L => L.name);
+    const finals = uniqueNames(proposals, kept);
+    pick.forEach((L, k) => {
+      const n = finals[k];
+      if (!n || n === L.name) return;
+      renamed.push({ id: L.id, from: L.name, to: n });
+      L.name = n;
+      L.touch();
+    });
+  }
+  if (deleted.length && !d.find(d.activeId)) {
+    const top = d.layers[d.layers.length - 1];
+    d.setActive(top ? top.id : null);
+  }
+  return { deleted, renamed };
 }

@@ -8,6 +8,33 @@ import { BLEND_MODES } from '../../doc/blend.js';
 import { ADJUSTMENT_TYPES, ADJUSTMENT_TYPES as __A } from '../../engine/adjust.js';
 import { buildPath2D } from '../../doc/paths.js';
 import { FILTERS as __F } from '../../engine/filters.js';
+import { formatBytes, rectBytes } from '../../engine/layerinfo.js';
+
+// Original broom icon for the Layer Cleanup button (24×24 line style, like icons.js).
+const BROOM_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 3l-7.5 7.5"/><path d="M10.2 9.4l4.4 4.4-1.6 1.6c-1.7 1.7-4.6 2.6-7.5 2.3l-1.5-.2 3.3-3.3-3.6.9.5-1.5c.6-1.8 1.6-3.4 2.9-4.7z"/><path d="M5 21h6"/></svg>';
+
+// ---------- layer size (memory) ----------
+// Bytes a layer holds in memory: its pixels or render cache, mask, generative variants and,
+// for a Smart Object, its contents document. Rough by design: RGBA canvases at 4 bytes a pixel.
+function canvasRects(cs) { return cs.filter(c => c && c.width && c.height).map(c => ({ w: c.width, h: c.height })); }
+export function layerBytes(L, seen = new Set()) {
+  if (L.children) return L.children.reduce((n, c) => n + layerBytes(c, seen), 0);
+  const cs = [L.canvas, L.mask?.canvas, L.filterMask?.canvas, ...(L.generative?.variants || [])];
+  let n = rectBytes(canvasRects(cs));
+  if (L.kind === 'smart' && L.smart) {
+    n += rectBytes(canvasRects([L.smart.cache]));
+    const nd = L.smart.doc;
+    if (nd && !seen.has(nd)) { seen.add(nd); n += nd.layers.reduce((k, c) => k + layerBytes(c, seen), 0); }
+  }
+  return n;
+}
+export const showLayerSizes = () => app.settings?.layersShowSize === true;
+async function setShowLayerSizes(v) {
+  app.settings = { ...(app.settings || {}), layersShowSize: !!v };
+  try { await window.host.setSettings(app.settings); } catch { /* not saved: still applies to this session */ }
+  app.emit('layers-changed');
+}
+
 
 // ---------- Layers ----------
 const thumbCache = new WeakMap();
@@ -56,8 +83,9 @@ export function layersPanel(body) {
   filterIn.oninput = () => render(); filterIn.onkeydown = (e) => e.stopPropagation();
   head.append(el('div', { class: 'row' }, el('span', { class: 'ico', style: { width: '14px', color: 'var(--text3)' }, html: ICONS.search }), filterIn), el('div', { class: 'row' }, blendSel, opacity), el('div', { class: 'row' }, el('label', {}, 'Lock:'), locks, el('span', { class: 'grow' }), fill));
 
-  const fbtn = (icon, title, fn) => el('button', { class: 'ibtn', title, html: ICONS[icon], onclick: fn });
+  const fbtn = (icon, title, fn) => el('button', { class: 'ibtn' + (icon === 'broom' ? ' lyr-cleanup' : ''), title, html: icon === 'broom' ? BROOM_ICON : ICONS[icon], onclick: fn });
   foot.append(
+    fbtn('broom', 'Layer Cleanup: delete empty layers and rename layers by their content', () => cmd('layerCleanup')),
     fbtn('link', 'Link layers', () => toast('Layer linking: select multiple layers with Ctrl/Shift-click to move them together.')),
     fbtn('fx', 'Add a layer style', (e) => { const r = e.currentTarget.getBoundingClientRect(); showMenu(['dropShadow', 'innerShadow', 'outerGlow', 'stroke', 'colorOverlay', 'gradientOverlay'].map(k => ({ label: { dropShadow: 'Drop Shadow…', innerShadow: 'Inner Shadow…', outerGlow: 'Outer Glow…', stroke: 'Stroke…', colorOverlay: 'Color Overlay…', gradientOverlay: 'Gradient Overlay…' }[k], run: () => cmd('layerStyle', k) })).concat(['-', { label: 'Blending Options…', run: () => cmd('layerStyle', 'blending') }]), r.left, r.top - 200); }),
     fbtn('mask', 'Add layer mask', () => cmd('addMask')),
@@ -149,7 +177,7 @@ export function layersPanel(body) {
       if (L.locks.background) { cmd('convertBackground'); return; }
       const inp = el('input', { type: 'text', value: L.name });
       nm.innerHTML = ''; nm.append(inp); inp.focus(); inp.select();
-      const fin = (ok) => { if (ok && inp.value.trim() && inp.value !== L.name) { L.name = inp.value.trim(); L.userNamed = true; d.commit('Rename Layer', 'layers'); } else render(); };
+      const fin = (ok) => { if (ok && inp.value.trim() && inp.value !== L.name) { if (L.kind === 'smart') { cmd('renameSmartObject', L.id, inp.value.trim()); return; } L.name = inp.value.trim(); L.userNamed = true; d.commit('Rename Layer', 'layers'); } else render(); };
       inp.onkeydown = (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') fin(true); if (ev.key === 'Escape') fin(false); };
       inp.onblur = () => fin(true);
     };
@@ -159,6 +187,7 @@ export function layersPanel(body) {
     if (L.locks.all || L.locks.background || L.locks.pixels || L.locks.position || L.locks.transparency) badges.append(el('span', { html: ICONS.lock, style: { display: 'inline-flex', opacity: L.locks.all || L.locks.background ? 1 : .5 } }));
     if (L.generative) badges.append(el('span', { html: ICONS.sparkle, title: 'Generative layer', style: { display: 'inline-flex' } }));
     r.append(badges);
+    if (showLayerSizes()) { const b = layerBytes(L); r.append(el('div', { class: 'lyr-size', title: 'Layer size in memory', style: { flex: 'none', fontSize: '10px', color: 'var(--text3)', marginRight: '6px', whiteSpace: 'nowrap' } }, formatBytes(b))); }
     r.onclick = (e) => {
       if (e.ctrlKey || e.metaKey) { if (d.selectedIds.has(L.id) && d.selectedIds.size > 1) { d.selectedIds.delete(L.id); if (d.activeId === L.id) d.activeId = [...d.selectedIds][0]; d.emit('layers'); } else d.setActive(L.id, true); }
       else if (e.shiftKey && d.activeId) { const flat = d.all(); const a = flat.findIndex(x => x.id === d.activeId), b = flat.findIndex(x => x.id === L.id); const [lo, hi] = a < b ? [a, b] : [b, a]; for (let k = lo; k <= hi; k++) d.selectedIds.add(flat[k].id); d.activeId = L.id; d.emit('layers'); }
@@ -220,7 +249,15 @@ export function layersPanel(body) {
   const bindDoc = () => { if (docOff) docOff(); const d = doc(); if (!d) return; const a = d.on('layers', render), b = d.on('history', render); const c = d.on('render', debounce(render, 250)); docOff = () => { a(); b(); c(); }; };
   bindDoc(); offs.push(app.on('doc', bindDoc));
   body._cleanup = () => { offs.forEach(f => f()); docOff && docOff(); };
-  body._menu = () => layerContextMenu(doc()?.active);
+  body._menu = () => {
+    const items = [];
+    const contentsOf = doc()?.parentLink;
+    if (contentsOf) items.push({ label: 'Rename Smart Object…', cmd: 'renameSmartObject' }, '-');
+    items.push(...layerContextMenu(doc()?.active), '-',
+      { label: 'Layer Cleanup…', cmd: 'layerCleanup' },
+      { label: 'Show Layer Size', check: showLayerSizes(), run: () => setShowLayerSizes(!showLayerSizes()) });
+    return items;
+  };
 }
 
 export function adjMenuItems() {
@@ -236,7 +273,7 @@ export function layerContextMenu(L) {
     { label: 'Duplicate Layer…', cmd: 'duplicateLayer' }, { label: 'Delete Layer', cmd: 'deleteLayer' }, '-',
     { label: 'Group from Layers…', cmd: 'groupLayers' }, ...(L.children ? [{ label: 'Ungroup Layers', cmd: 'ungroup' }] : []),
     ...(L.locks.background ? [{ label: 'Layer from Background…', cmd: 'convertBackground' }] : []),
-    { label: 'Convert to Smart Object', cmd: 'convertToSmart' }, ...(L.kind === 'smart' ? [{ label: 'Edit Contents', cmd: 'editContents' }, { label: 'New Smart Object via Copy', cmd: 'newSmartViaCopy' }, { label: 'Replace Contents…', cmd: 'replaceContents' }, { label: 'Export Contents…', cmd: 'exportContents' }, { label: 'Reset Transform', cmd: 'resetTransform' }] : []), '-',
+    { label: 'Convert to Smart Object', cmd: 'convertToSmart' }, ...(L.kind === 'smart' ? [{ label: 'Rename Smart Object…', run: () => cmd('renameSmartObject', L.id) }, { label: 'Edit Contents', cmd: 'editContents' }, { label: 'New Smart Object via Copy', cmd: 'newSmartViaCopy' }, { label: 'Replace Contents…', cmd: 'replaceContents' }, { label: 'Export Contents…', cmd: 'exportContents' }, { label: 'Reset Transform', cmd: 'resetTransform' }] : []), '-',
     { label: 'Artboard from Layers…', cmd: 'artboardFromLayers' },
     ...(L.isVector ? [{ label: L.kind === 'text' ? 'Rasterize Type' : 'Rasterize Layer', cmd: 'rasterize' }] : []),
     ...(L.effects ? [{ label: 'Rasterize Layer Style', cmd: 'rasterizeStyle' }] : []),

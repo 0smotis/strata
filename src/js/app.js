@@ -46,6 +46,8 @@ function renderTabs() {
     const title = `${d.name} @ ${fmtPct(d.view.zoom)} (${L ? L.name : ''}${app.maskEdit && L?.mask && d === app.doc ? ', Layer Mask' : ''}, RGB/8)${d.dirty ? '*' : ''}`;
     const tab = el('div', { class: 'tab' + (d === app.doc ? ' on' : ''), title: d.path || d.name, onclick: () => setActiveDoc(d), onauxclick: (e) => { if (e.button === 1) { setActiveDoc(d); cmd('close'); } } },
       el('span', { class: 'nm' }, title), el('span', { class: 'x', html: ICONS.close, onclick: (e) => { e.stopPropagation(); setActiveDoc(d); cmd('close'); } }));
+    // Contents tab of a Smart Object: rename the Smart Object from its tab (P1.18).
+    if (d.parentLink) tab.oncontextmenu = (e) => { e.preventDefault(); setActiveDoc(d); showMenu([{ label: 'Rename Smart Object…', cmd: 'renameSmartObject' }], e.clientX, e.clientY); };
     t.append(tab);
   }
   const d = app.doc;
